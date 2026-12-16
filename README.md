@@ -26,6 +26,10 @@ An open-source, anywhere-accessible Create-A-Character wardrobe, appearance, and
 - **Open / Close Studio:** `F3` or hold **`RB`** first, then press **`D-pad Left`** (order-sensitive so vehicle radio controls `D-pad Left` + `RB` are never interrupted).
 - **Animation Wheel (optional):** Set `anim_wheel_mode = standalone` in `villain-wear-render.txt`. Default `LB + D-pad Up` (or any custom `anim_wheel_pad` chord) requires the first listed button held before the remaining button(s).
 
+## Troubleshooting & Diagnostics
+- **Windows Defender / SmartScreen blocks `winmm.dll`:** Add your Vodka `bin` folder to Windows Security Exclusions and right-click the `.zip` (before extracting) or `winmm.dll` → **Properties → Unblock**. Verify hashes against `SHA256SUMS.txt`.
+- **Mod not working / need support:** Run **`diagnose.bat`** in your Vodka `bin` folder — it generates `villain-wear-diag.txt` (hashes, Zone.Identifier check, sibling mods/VISE check, config, and `villain-wear.log` tail) ready to upload in Discord.
+
 ## Self-Contained
 All item catalogs, fur palettes, story cast, animations, and the 1.0.2.1 native table are embedded inside `winmm.dll` — no VISE or external catalog files are required.
 

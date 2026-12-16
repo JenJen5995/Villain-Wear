@@ -22,6 +22,7 @@ copy /y "%~dp0winmm.dll" "%TARGET%\winmm.dll" >nul || (
     exit /b 1
 )
 copy /y "%~dp0download-assets.bat" "%TARGET%\download-assets.bat" >nul
+if exist "%~dp0diagnose.bat" copy /y "%~dp0diagnose.bat" "%TARGET%\diagnose.bat" >nul
 for %%F in ("%~dp0VILLAIN-WEAR-README.md" "%~dp0NOTICE.md" "%~dp0NOTICE-Z-ROX.md" "%~dp0SOURCES.md") do (
     if exist "%%F" copy /y "%%F" "%TARGET%\" >nul
 )
