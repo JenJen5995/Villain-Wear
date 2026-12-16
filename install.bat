@@ -18,9 +18,17 @@ if not exist "%TARGET%" (
 rem If the user pointed at the bin/launcher folder, install into its mods\ subfolder
 set "BIN_DIR="
 for %%E in (vodka.exe bin.vodka.exe tequila.exe larp.exe jaxe.exe) do (
-    if exist "%TARGET%\%%E" (
+    if not defined BIN_DIR if exist "%TARGET%\%%E" (
         set "BIN_DIR=%TARGET%"
         set "TARGET=%TARGET%\mods"
+    )
+)
+rem If user pointed directly at bin\mods, still check parent bin\ for old winmm.dll
+if not defined BIN_DIR (
+    for %%P in ("%TARGET%\..") do (
+        for %%E in (vodka.exe bin.vodka.exe tequila.exe larp.exe jaxe.exe) do (
+            if not defined BIN_DIR if exist "%%~fP\%%E" set "BIN_DIR=%%~fP"
+        )
     )
 )
 if not exist "%TARGET%" mkdir "%TARGET%" || (
@@ -106,11 +114,11 @@ if not exist "%TARGET%\villain-wear-render.txt" (
 )
 
 echo.
-set /p "DL_ASSETS=Download Villain Wear optional assets pack (meshpatch + wear styles + card captures) now? [Y/n]: "
+set /p "DL_ASSETS=Download optional HD Card Thumbnails pack (cards.pack, 6,805 cutout photos)? [Y/n]: "
 if /i not "%DL_ASSETS%"=="n" if /i not "%DL_ASSETS%"=="no" (
     call "%TARGET%\download-assets.bat" "%TARGET%"
 ) else (
-    echo Skipped asset download. You can run download-assets.bat in "%TARGET%" later.
+    echo Skipped optional HD Card Thumbnails. You can run download-assets.bat in "%TARGET%" later.
 )
 
 echo.

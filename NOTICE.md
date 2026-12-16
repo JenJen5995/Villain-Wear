@@ -110,3 +110,18 @@ Suggested credits line (body sliders): "Body shape sliders: method and game rout
 control names by SixNG."
 
 Suggested credits line (face, capture): "Face sliders and card capture readiness ported from Modmee by KLVS and Z-ROX."
+
+
+---
+
+### ExtendedShops v1.1.2 (GPL-3.0)
+
+- **Source**: `iMex6K/ExtendedShops`, tag `v1.1.2` (<https://github.com/iMex6K/ExtendedShops>, `GPL-3.0`).
+- **What is adapted**:
+  - Live character-switch wheel portrait refresh (`portrait_refresh.rs`, `portrait_refresh_logic.rs`, adapted from `src/styles/portrait_refresh.cpp`).
+  - Direct NPC outfit-by-model preload without spawning peds (`pack_hold.rs`, `villain-wear-pack-owners.tsv`, adapted from `src/styles/npc_outfits.cpp` and `src/generated/npc_kit_models.hpp`).
+  - Native save-persistence sorted item table extension (`save_tables.rs`, `save_tables_logic.rs`, adapted from `src/shop/item_tables.cpp`).
+  - Cross-body Type-88 hair strand suffixes, UV-paired head surface displacement field, and U-arch per-jaw-row grillz alignment (`cross_body_fit_logic.rs`, `dll/data/hair_suffixes.txt`, adapted from `tools/esconvert/src/{field.rs,teeth.rs,hair_suffixes.txt}`).
+  - Grillz material-set/palette constants and native streaming registration RVAs (`grillz_logic.rs`, `body_copies_logic.rs`, adapted from `src/fit/body_fit.cpp`).
+  - Unlocked Makeup & Nails appearance/virtual style kit hashes and duplicate NPC style list (`catalog-kerosene.tsv`, `dll/data/identical_styles.txt`, adapted from `src/generated/{appearance_items.hpp,virtual_styles.hpp,identical_styles.hpp}`, originating from Z-ROX by KLVS and contributors, GPL-3.0-or-later).
+  - Chainable `NtTerminateProcess` clean-exit guard (`vodka_guard.rs`, `vodka_guard_logic.rs`, adapted from `src/game/process_end.cpp`).

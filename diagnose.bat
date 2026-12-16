@@ -32,19 +32,32 @@ if not exist "%TARGET%" (
     exit /b 1
 )
 
+set "BIN_DIR=%TARGET%"
+for %%P in ("%TARGET%\..") do (
+    for %%E in (vodka.exe bin.vodka.exe tequila.exe larp.exe jaxe.exe) do (
+        if exist "%%~fP\%%E" set "BIN_DIR=%%~fP"
+    )
+)
+
 set "OUT=%TARGET%\villain-wear-diag.txt"
 > "%OUT%" (
     echo === Villain Wear Vodka Diagnostic Report ===
     echo Date: %DATE% %TIME%
     ver
     echo Target: %TARGET%
+    if /i not "%BIN_DIR%"=="%TARGET%" echo BinDir: %BIN_DIR%
     echo.
-    echo --- Host Executables ---
-    for %%F in (vodka.exe bin.vodka.exe larp.exe) do (
-        if exist "%TARGET%\%%F" (
-            for %%A in ("%TARGET%\%%F") do echo   [OK] %%F ^(%%~zA bytes, %%~tA^)
+    echo --- Host Executables ^(checked in %BIN_DIR%^) ---
+    for %%F in (vodka.exe bin.vodka.exe tequila.exe larp.exe jaxe.exe) do (
+        if exist "%BIN_DIR%\%%F" (
+            for %%A in ("%BIN_DIR%\%%F") do echo   [OK] %%F ^(%%~zA bytes, %%~tA^)
         ) else (
             echo   [--] %%F not found
+        )
+    )
+    if /i not "%BIN_DIR%"=="%TARGET%" (
+        if exist "%BIN_DIR%\winmm.dll" (
+            for %%A in ("%BIN_DIR%\winmm.dll") do echo   [WARN] Parent bin\winmm.dll present ^(%%~zA bytes, %%~tA^) - delete if old Villain Wear!
         )
     )
     echo.
@@ -79,15 +92,19 @@ set "OUT=%TARGET%\villain-wear-diag.txt"
         )
     )
     echo.
-    echo --- Co-installed Proxy / Mod DLLs ---
-    for %%F in (xinput1_4.dll vise_core.dll dxgi.dll dinput8.dll version.dll protagonist-swap.dll) do (
-        if exist "%TARGET%\%%F" (
-            for %%A in ("%TARGET%\%%F") do echo   [PRESENT] %%F ^(%%~zA bytes^)
+    echo --- Co-installed Proxy / Mod DLLs ^(checked in %BIN_DIR%^) ---
+    for %%F in (winmm.dll xinput1_4.dll vise_core.dll dxgi.dll dinput8.dll version.dll protagonist-swap.dll) do (
+        if exist "%BIN_DIR%\%%F" (
+            for %%A in ("%BIN_DIR%\%%F") do echo   [PRESENT] %%F ^(%%~zA bytes^)
         )
     )
-    if exist "%TARGET%\plugins" (
+    if exist "%BIN_DIR%\plugins" (
         echo   plugins\ contents:
-        for %%P in ("%TARGET%\plugins\*") do echo     %%~nxP ^(%%~zP bytes^)
+        for %%P in ("%BIN_DIR%\plugins\*") do echo     %%~nxP ^(%%~zP bytes^)
+    )
+    if exist "%BIN_DIR%\mods" (
+        echo   mods\ contents:
+        for %%M in ("%BIN_DIR%\mods\*.dll") do echo     %%~nxM ^(%%~zM bytes^)
     )
     echo.
     echo --- villain-wear-render.txt ^(active lines^) ---
