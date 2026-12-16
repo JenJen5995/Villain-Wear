@@ -14,7 +14,7 @@ An open-source, anywhere-accessible Create-A-Character wardrobe, appearance, and
 ## Quick Install (Vodka Launcher)
 1. Extract this archive anywhere.
 2. Run **`install.bat`** and point it to your Vodka `bin` folder (where `vodka.exe` / `bin.vodka.exe` / `larp.exe` lives) — **or** drop `winmm.dll`, `nsfwear.dll`, `villain-wear-render.txt`, and `download-assets.bat` directly into that `bin` folder.
-3. Run **`download-assets.bat`** (or let `install.bat` run it) to download and verify the optional `villain-wear-assets` pack (`villain-wear-meshpatch/` and `villain-wear-styles.tsv`) from GitHub.
+3. Run **`download-assets.bat`** (or let `install.bat` run it) to download and verify the `villain-wear-assets` pack (`villain-wear-meshpatch/`, `villain-wear-styles.tsv`, and `villain-wear-captures-cutout/` — 6,805 SFW card captures) from GitHub.
 4. Launch the game and press **`F3`** or hold **`RB` then press `D-pad Left`** to open/close Villain Wear.
 
 ## Optional NSFWear Add-on
