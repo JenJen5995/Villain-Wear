@@ -31,11 +31,42 @@ if not exist "%TARGET%" mkdir "%TARGET%" || (
 
 if defined BIN_DIR (
     if exist "%BIN_DIR%\winmm.dll" (
-        echo.
-        echo NOTE: Found an existing "%BIN_DIR%\winmm.dll".
-        echo If that winmm.dll is from an older Villain Wear install, delete it so Villain Wear does not load twice.
-        echo If it belongs to another modloader ^(ASI loader / Pandamart / etc.^), leave it alone!
-        echo.
+        set "IS_OLD_VW=0"
+        set "WINMM_SHA="
+        for /f "skip=1 tokens=1" %%H in ('certutil -hashfile "%BIN_DIR%\winmm.dll" SHA256 2^>nul') do (
+            if not defined WINMM_SHA set "WINMM_SHA=%%H"
+        )
+        set "WINMM_SHA=!WINMM_SHA: =!"
+        for %%K in (
+            76cddf56b5a561e4670e0eff92897df53c8930d89753c15175eeed8ceb9f0a6d
+            b991ad8a41a6c765d6c8ea5ef9104670d38686a50d92ae7f9a928bfb92068d98
+            5f7bedad07aeea895a9630fc62aecae1b4417543802055e79d1697013a611d58
+            df1ea7285a25c781e2e395328df637e72992458ee3dd9c1e2fc92e16c9db6ba7
+            78bee0c5fbf34d12271c5cd1696c1353d006a3b951a6516e0a794dc9c975523b
+        ) do (
+            if /i "!WINMM_SHA!"=="%%K" set "IS_OLD_VW=1"
+        )
+        if "!IS_OLD_VW!"=="0" (
+            findstr /m /c:"villain-wear-render.txt" "%BIN_DIR%\winmm.dll" >nul 2>&1 && set "IS_OLD_VW=1"
+        )
+        if "!IS_OLD_VW!"=="1" (
+            echo.
+            echo WARNING: Verified old Villain Wear winmm.dll in "%BIN_DIR%" ^(SHA-256: !WINMM_SHA!^).
+            echo Keeping both winmm.dll and mods\villain-wear.dll will load Villain Wear twice!
+            set /p "DEL_OLD=Delete old Villain Wear "%BIN_DIR%\winmm.dll" now? [Y/n]: "
+            if /i not "!DEL_OLD!"=="n" if /i not "!DEL_OLD!"=="no" (
+                del /f /q "%BIN_DIR%\winmm.dll" && (
+                    echo Removed old "%BIN_DIR%\winmm.dll".
+                ) || (
+                    echo WARNING: Could not delete "%BIN_DIR%\winmm.dll". Close the game and delete it manually.
+                )
+            )
+            echo.
+        ) else (
+            echo.
+            echo NOTE: Found "%BIN_DIR%\winmm.dll" ^(not Villain Wear^). Leaving it untouched!
+            echo.
+        )
     )
 )
 
