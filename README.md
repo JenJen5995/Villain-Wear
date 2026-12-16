@@ -1,0 +1,29 @@
+# Villain Wear + NSFWear — Vodka Drop-In Release
+
+An open-source, anywhere-accessible Create-A-Character wardrobe, appearance, and studio overlay (`winmm.dll` proxy) for the **Vodka** launcher on Windows.
+
+**Download:** Grab `villain-wear-vodka.zip` from **[Latest Release](https://github.com/Villain-GH/Vodka-Villain-Wear/releases/latest)**.
+
+**Author:** Villain ([Villain-GH](https://github.com/Villain-GH))  
+**License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
+
+## Quick Install (Vodka Launcher)
+1. Extract this archive anywhere.
+2. Run **`install.bat`** and point it to your Vodka `bin` folder (where `vodka.exe` / `bin.vodka.exe` / `larp.exe` lives) — **or** drop `winmm.dll`, `nsfwear.dll`, `villain-wear-render.txt`, and `download-assets.bat` directly into that `bin` folder.
+3. Run **`download-assets.bat`** (or let `install.bat` run it) to download and verify the optional `villain-wear-assets` pack (`villain-wear-meshpatch/` and `villain-wear-styles.tsv`) from GitHub.
+4. Launch the game and press **`F3`** or hold **`RB` then press `D-pad Left`** to open/close Villain Wear.
+
+## Optional NSFWear Add-on
+- `nsfwear.dll` is loaded automatically by `winmm.dll` when present beside it (unlocks the NSFW tab, 27 bare body layers, 2 presets, strip rules, adult gate, adult animations, and vulva material fix).
+- **To disable NSFW and stay 100% SFW:** simply delete `nsfwear.dll` from your Vodka `bin` folder.
+- *Note:* GPU BC7 UV texture shaders (Areola / Vulva customizers and eye iris tint) require PengVIn's D3D12 texture hook and are automatically disabled on Windows/Vodka.
+
+## Controls
+- **Open / Close Studio:** `F3` or hold **`RB`** first, then press **`D-pad Left`** (order-sensitive so vehicle radio controls `D-pad Left` + `RB` are never interrupted).
+- **Animation Wheel (optional):** Set `anim_wheel_mode = standalone` in `villain-wear-render.txt`. Default `LB + D-pad Up` (or any custom `anim_wheel_pad` chord) requires the first listed button held before the remaining button(s).
+
+## Self-Contained
+All item catalogs, fur palettes, story cast, animations, and the 1.0.2.1 native table are embedded inside `winmm.dll` — no VISE or external catalog files are required.
+
+## Credits
+See `NOTICE.md`, `NOTICE-Z-ROX.md`, and `SOURCES.md`.
