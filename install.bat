@@ -27,16 +27,20 @@ for %%F in ("%~dp0VILLAIN-WEAR-README.md" "%~dp0NOTICE.md" "%~dp0NOTICE-Z-ROX.md
     if exist "%%F" copy /y "%%F" "%TARGET%\" >nul
 )
 
-set /p "INSTALL_NSFW=Install optional NSFWear add-on (nsfwear.dll)? [Y/n]: "
-if /i not "%INSTALL_NSFW%"=="n" if /i not "%INSTALL_NSFW%"=="no" (
-    copy /y "%~dp0nsfwear.dll" "%TARGET%\nsfwear.dll" >nul || (
-        echo ERROR: Failed to copy nsfwear.dll.
-        pause
-        exit /b 1
+if exist "%~dp0nsfwear.dll" (
+    set /p "INSTALL_NSFW=Install optional NSFWear add-on (nsfwear.dll)? [Y/n]: "
+    if /i not "!INSTALL_NSFW!"=="n" if /i not "!INSTALL_NSFW!"=="no" (
+        copy /y "%~dp0nsfwear.dll" "%TARGET%\nsfwear.dll" >nul || (
+            echo ERROR: Failed to copy nsfwear.dll. Make sure the game is closed and antivirus did not block it.
+            pause
+            exit /b 1
+        )
+        echo Installed nsfwear.dll ^(delete it anytime to return to 100%% SFW^).
+    ) else (
+        echo Skipped nsfwear.dll ^(SFW mode^).
     )
-    echo Installed nsfwear.dll ^(delete it anytime to return to 100%% SFW^).
 ) else (
-    echo Skipped nsfwear.dll ^(SFW mode^).
+    echo Note: nsfwear.dll not beside install.bat; installing in 100%% SFW mode.
 )
 
 if not exist "%TARGET%\villain-wear-render.txt" (
