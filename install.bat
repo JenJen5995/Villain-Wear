@@ -1,11 +1,11 @@
 @echo off
 setlocal enabledelayedexpansion
-echo === Villain Wear + NSFWear Drop-In Installer (Vodka) ===
+echo === Villain Wear Drop-In Installer (VODKA / Tequila / LARP / Jaxe) ===
 echo Author: Villain (https://github.com/Villain-GH) - GPL-3.0-or-later
 echo.
 
 set "TARGET=%~1"
-if "%TARGET%"=="" set /p "TARGET=Enter your Vodka bin folder (where vodka.exe / bin.vodka.exe lives): "
+if "%TARGET%"=="" set /p "TARGET=Enter your launcher mods folder (or bin folder where vodka.exe / tequila.exe / larp.exe lives): "
 set "TARGET=%TARGET:"=%"
 if "%TARGET:~-1%"=="\" set "TARGET=%TARGET:~0,-1%"
 
@@ -15,9 +15,33 @@ if not exist "%TARGET%" (
     exit /b 1
 )
 
-echo Installing winmm.dll and docs to "%TARGET%"...
-copy /y "%~dp0winmm.dll" "%TARGET%\winmm.dll" >nul || (
-    echo ERROR: Failed to copy winmm.dll. Make sure the game is closed.
+rem If the user pointed at the bin/launcher folder, install into its mods\ subfolder
+set "BIN_DIR="
+for %%E in (vodka.exe bin.vodka.exe tequila.exe larp.exe jaxe.exe) do (
+    if exist "%TARGET%\%%E" (
+        set "BIN_DIR=%TARGET%"
+        set "TARGET=%TARGET%\mods"
+    )
+)
+if not exist "%TARGET%" mkdir "%TARGET%" || (
+    echo ERROR: Could not create "%TARGET%".
+    pause
+    exit /b 1
+)
+
+if defined BIN_DIR (
+    if exist "%BIN_DIR%\winmm.dll" (
+        echo.
+        echo NOTE: Found an existing "%BIN_DIR%\winmm.dll".
+        echo If that winmm.dll is from an older Villain Wear install, delete it so Villain Wear does not load twice.
+        echo If it belongs to another modloader ^(ASI loader / Pandamart / etc.^), leave it alone!
+        echo.
+    )
+)
+
+echo Installing villain-wear.dll and docs to "%TARGET%"...
+copy /y "%~dp0villain-wear.dll" "%TARGET%\villain-wear.dll" >nul || (
+    echo ERROR: Failed to copy villain-wear.dll. Make sure the game is closed.
     pause
     exit /b 1
 )
@@ -51,7 +75,7 @@ if not exist "%TARGET%\villain-wear-render.txt" (
 )
 
 echo.
-set /p "DL_ASSETS=Download Villain Wear optional assets pack (meshpatch + wear styles) now? [Y/n]: "
+set /p "DL_ASSETS=Download Villain Wear optional assets pack (meshpatch + wear styles + card captures) now? [Y/n]: "
 if /i not "%DL_ASSETS%"=="n" if /i not "%DL_ASSETS%"=="no" (
     call "%TARGET%\download-assets.bat" "%TARGET%"
 ) else (
@@ -59,5 +83,6 @@ if /i not "%DL_ASSETS%"=="n" if /i not "%DL_ASSETS%"=="no" (
 )
 
 echo.
-echo Done! Press F3 or hold RB + press D-pad Left in game to open Villain Wear.
+echo Done! Installed to "%TARGET%\villain-wear.dll".
+echo Press F3 or hold RB + press D-pad Left in game to open Villain Wear.
 pause

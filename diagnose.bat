@@ -5,16 +5,22 @@ echo.
 
 set "TARGET=%~1"
 if "%TARGET%"=="" (
-    if exist "%~dp0winmm.dll" (
+    if exist "%~dp0villain-wear.dll" (
         set "TARGET=%~dp0"
+    ) else if exist "%~dp0winmm.dll" (
+        set "TARGET=%~dp0"
+    ) else if exist "%~dp0mods\villain-wear.dll" (
+        set "TARGET=%~dp0mods"
     ) else if exist "%~dp0vodka.exe" (
         set "TARGET=%~dp0"
     ) else if exist "%~dp0bin.vodka.exe" (
         set "TARGET=%~dp0"
+    ) else if exist "%~dp0tequila.exe" (
+        set "TARGET=%~dp0"
     ) else if exist "%~dp0larp.exe" (
         set "TARGET=%~dp0"
     ) else (
-        set /p "TARGET=Enter your Vodka bin folder (where vodka.exe / winmm.dll lives): "
+        set /p "TARGET=Enter your launcher mods folder (where villain-wear.dll lives): "
     )
 )
 set "TARGET=%TARGET:"=%"
@@ -43,7 +49,7 @@ set "OUT=%TARGET%\villain-wear-diag.txt"
     )
     echo.
     echo --- Villain Wear Files ---
-    for %%F in (winmm.dll nsfwear.dll villain-wear-render.txt villain-wear-styles.tsv villain-wear-meshpatch\index.tsv villain-wear.log) do (
+    for %%F in (villain-wear.dll winmm.dll nsfwear.dll villain-wear-render.txt villain-wear-styles.tsv villain-wear-meshpatch\index.tsv villain-wear.log protagonist-swap.log) do (
         if exist "%TARGET%\%%F" (
             for %%A in ("%TARGET%\%%F") do echo   [OK] %%F ^(%%~zA bytes, %%~tA^)
         ) else (
@@ -52,7 +58,7 @@ set "OUT=%TARGET%\villain-wear-diag.txt"
     )
     echo.
     echo --- SHA-256 Hashes ---
-    for %%F in (winmm.dll nsfwear.dll) do (
+    for %%F in (villain-wear.dll winmm.dll nsfwear.dll) do (
         if exist "%TARGET%\%%F" (
             set "H="
             for /f "skip=1 tokens=1" %%H in ('certutil -hashfile "%TARGET%\%%F" SHA256 2^>nul') do (
@@ -63,7 +69,7 @@ set "OUT=%TARGET%\villain-wear-diag.txt"
     )
     echo.
     echo --- Alternate Data Streams ^(Zone.Identifier / Mark of the Web^) ---
-    for %%F in (winmm.dll nsfwear.dll) do (
+    for %%F in (villain-wear.dll winmm.dll nsfwear.dll) do (
         if exist "%TARGET%\%%F" (
             dir /r "%TARGET%\%%F" 2>nul | findstr /i "Zone.Identifier" >nul && (
                 echo   [BLOCKED] %%F has Zone.Identifier! Right-click -^> Properties -^> Unblock
@@ -101,9 +107,9 @@ set "OUT=%TARGET%\villain-wear-diag.txt"
         echo   ^(Found fallback log in %%TEMP%%\villain-wear.log^)
         powershell -NoProfile -Command "Get-Content -LiteralPath '%TEMP%\villain-wear.log' -Tail 120" 2>nul || type "%TEMP%\villain-wear.log"
     ) else (
-        echo   NO LOG FOUND. winmm.dll never loaded!
+        echo   NO LOG FOUND. villain-wear.dll never loaded!
         echo   Check Windows Security / Defender Protection History, add "%TARGET%" to Exclusions,
-        echo   and make sure winmm.dll is in the same folder as vodka.exe.
+        echo   and make sure villain-wear.dll is in your launcher's mods\ folder.
     )
 )
 
