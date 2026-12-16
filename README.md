@@ -4,6 +4,10 @@ An open-source, anywhere-accessible Create-A-Character wardrobe, appearance, and
 
 **Download:** Grab `villain-wear-vodka.zip` from **[Latest Release](https://github.com/Villain-GH/Vodka-Villain-Wear/releases/latest)**.
 
+| Body Sliders | Hair & Styling | Fur & Masks |
+| :---: | :---: | :---: |
+| ![Body Sliders Demo](demos/demo-body-sliders.gif) | ![Hair & Eyes Demo](demos/demo-hair-and-eyes.gif) | ![Fur & Masks Demo](demos/demo-fur-and-masks.gif) |
+
 **Author:** Villain ([Villain-GH](https://github.com/Villain-GH))  
 **License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
 
