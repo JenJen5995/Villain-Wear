@@ -2,7 +2,7 @@
 
 Villain Wear is a Create-A-Character studio you can open anywhere in the game. You can change clothing, hair, face, body, makeup, tattoos and fursuits on a live preview of your character, then press **Wear** to put the look on. It ships as one drop-in plugin, **`villain-wear.dll`**. It loads from the launcher's `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
 
-**Download:** get `Vodka-Villain-Wear-v<version>.zip` from the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)**.
+**Download:** get `Villain-Wear-v<version>.zip` from the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)**.
 
 **Author:** Villain ([Villain-GH](https://github.com/Villain-GH))
 **License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
