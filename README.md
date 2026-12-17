@@ -1,8 +1,16 @@
-# Villain Wear for Windows (works with most launchers)
+# Villain Wear for Windows and Linux
 
-Villain Wear is a Create-A-Character studio you can open anywhere in the game. You can change clothing, hair, face, body, makeup, tattoos and fursuits on a live preview of your character, then press **Wear** to put the look on. It ships as one drop-in plugin, **`villain-wear.dll`**. It loads from the launcher's `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
+Villain Wear is a Create-A-Character studio you can open anywhere in the game. You can change clothing, hair, face, body, makeup, tattoos and fursuits on a live preview of your character, then press **Wear** to put the look on. It runs natively on both systems:
 
-**Download:** get `Villain-Wear-v<version>.zip` from the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)**.
+- **Windows:** one drop-in plugin, **`villain-wear.dll`**, for most Windows launchers. It loads from the launcher's `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
+- **Linux:** a native PengVIn mod, **`libvillain_wear.so`**, switched on in the PengVIn Launcher's **Mods** tab.
+
+**Download** from the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)**:
+
+| System | File |
+|---|---|
+| Windows | `Villain-Wear-v<version>.zip` |
+| Linux (PengVIn) | `Villain-Wear-v<version>-PengVIn.tar.gz` |
 
 **Author:** Villain ([Villain-GH](https://github.com/Villain-GH))
 **License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
@@ -62,6 +70,8 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 - The optional NSFWear add-on (below) turns this off.
 
 ## Quick install
+
+### Windows
 1. Extract the zip anywhere.
 2. Run **`install.bat`** and point it at your launcher's **`mods`** folder (or its `bin` folder: `install.bat` then installs into `mods\`). It copies:
    - `villain-wear.dll`
@@ -77,12 +87,28 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 
 **Older launcher without a `mods\` loader:** rename `villain-wear.dll` to `winmm.dll` in `bin\`, or to `villain-wear.asi` in your ASI loader's `plugins\` folder.
 
+### Linux (PengVIn)
+PengVIn already offers Villain Wear in its Launcher's **Mods** tab. The drop-in update gets you the newest version before PengVIn ships it. It needs an x86-64-v2 CPU and glibc 2.35 or newer (Ubuntu 22.04, Fedora 36, Arch and newer).
+
+1. Close the title.
+2. Extract and run the installer:
+   ```sh
+   tar xzf Villain-Wear-v<version>-PengVIn.tar.gz
+   cd Villain-Wear-v<version>-PengVIn
+   ./install.sh
+   ```
+   It installs into the mods folder set in `~/.config/PengVIn/config.toml` (`[title] mods = ...`), or `~/.local/share/PengVIn/mods`. To pick another folder: `./install.sh /path/to/mods`. Your saved looks and settings are kept.
+3. In the PengVIn Launcher's **Mods** tab, switch Villain Wear on if it isn't on yet.
+4. Start the title and press **`F5`**, or hold **`RB`** and then press **`D-pad Left`**, to open or close Villain Wear.
+
+PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn builds itself, delete `<mods>/villain-wear` and switch it on again in the **Mods** tab. `INSTALL.txt` in the archive has manual install steps.
+
 ## Controls
-- **Open or close:** `F3`, or hold **`RB`** first and then press **`D-pad Left`**. The order matters, so the vehicle radio (`D-pad Left` + `RB`) is never interrupted.
+- **Open or close:** `F3` on Windows, `F5` on Linux (`F3` is PengVIn's performance overlay there; rebind it in **Pause > Settings > PengVIn > Mods**), or hold **`RB`** first and then press **`D-pad Left`**. The order matters, so the vehicle radio (`D-pad Left` + `RB`) is never interrupted.
 - **Mouse:**
   - Hovering a card previews it, a click keeps it, and a held click combines it.
   - A right click or `Esc` reverts, and `[` / `]` undo and redo.
-  - `F3` closes the studio.
+  - `F3` (Windows) or `F5` (Linux) closes the studio.
 - **Controller:**
   - `LB` and `RB` (or `Tab`) highlight a tab, and `A` or `Enter` opens it.
   - On a card with variations, the first `A` opens its strip and the second wears the highlighted variation. On a card without variations, `A` wears it.
@@ -98,13 +124,11 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 ## Troubleshooting
 - **Windows Defender or SmartScreen blocks the DLL:** add your `mods\` folder to the Windows Security exclusions. Before extracting, right-click the zip, choose **Properties** and tick **Unblock**. You can check the hashes against `SHA256SUMS.txt`.
 - **Something doesn't work:** run **`diagnose.bat`** in `mods\`. It writes `villain-wear-diag.txt` with hashes, the Zone.Identifier check, sibling mods and VISE, your config and the end of `villain-wear.log`. Post that file in Discord.
-- **Fursuits look like the stock male fit:** check that `villain-wear-meshpatch-fur\index.tsv` is in `mods\`. `villain-wear.log` lists what it loaded at start (`mesh_patch: ... patch(es) indexed`).
+- **Linux:** check the mod's status in the PengVIn Launcher's **Mods** tab and its log in `<mods>/.pengvin/logs/villain-wear.log`.
+- **Fursuits look like the stock male fit:** check that `villain-wear-meshpatch-fur\index.tsv` is in `mods\` (on Linux: `<mods>/villain-wear/villain-wear-meshpatch-fur/index.tsv`). `villain-wear.log` lists what it loaded at start (`mesh_patch: ... patch(es) indexed`).
 
 ## Self-contained
-All item catalogs, wear styles, fur palettes, the story cast, animations and the 1.0.2.1 native table are built into `villain-wear.dll`, so you don't need VISE or catalog files. The only extras are the fursuit fit folder that ships with it and the optional card pictures.
-
-## Also on Linux
-On Linux, Villain Wear is built into PengVIn as the `villain-wear` mod. To get the newest version before PengVIn ships it, download `Villain-Wear-v<version>-PengVIn.tar.gz` from the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)**, close the title and run `./install.sh` from the extracted folder. Then switch Villain Wear on in the PengVIn Launcher's **Mods** tab. `INSTALL.txt` in the archive has the details.
+All item catalogs, wear styles, fur palettes, the story cast, animations and the 1.0.2.1 native table are built into `villain-wear.dll` and `libvillain_wear.so`, so you don't need VISE or catalog files. The only extras are the fursuit fit folder that ships with it and the optional card pictures.
 
 ## Credits
 See `NOTICE.md`, `NOTICE-Z-ROX.md` and `SOURCES.md`.
