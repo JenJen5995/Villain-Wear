@@ -104,7 +104,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 All item catalogs, wear styles, fur palettes, the story cast, animations and the 1.0.2.1 native table are built into `villain-wear.dll`, so you don't need VISE or catalog files. The only extras are the fursuit fit folder that ships with it and the optional card pictures.
 
 ## Also on Linux
-On Linux, Villain Wear is built into PengVIn as the `villain-wear` mod.
+On Linux, Villain Wear is built into PengVIn as the `villain-wear` mod. To get the newest version before PengVIn ships it, download `Villain-Wear-v<version>-PengVIn.tar.gz` from the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)**, close the title and run `./install.sh` from the extracted folder. Then switch Villain Wear on in the PengVIn Launcher's **Mods** tab. `INSTALL.txt` in the archive has the details.
 
 ## Credits
 See `NOTICE.md`, `NOTICE-Z-ROX.md` and `SOURCES.md`.
