@@ -1,4 +1,4 @@
-# Villain Wear for Windows (VODKA / Tequila / LARP / Jaxe)
+# Villain Wear for Windows (works with most launchers)
 
 Villain Wear is a Create-A-Character studio you can open anywhere in the game. You can change clothing, hair, face, body, makeup, tattoos and fursuits on a live preview of your character, then press **Wear** to put the look on. It ships as one drop-in plugin, **`villain-wear.dll`**. It loads from the launcher's `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
 
