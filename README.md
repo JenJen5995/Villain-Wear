@@ -91,7 +91,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 - **Animation wheel (optional):** set `anim_wheel_mode = standalone` in `villain-wear-render.txt`. The default chord is `LB` + `D-pad Up`: hold the first button, then press the second.
 
 ## Optional NSFWear add-on
-- `villain-wear.dll` loads `nsfwear.dll` when it sits beside it in `mods\`. It adds the NSFW tab, bare body layers, presets, strip rules, an adult gate and adult animations.
+- Get it from **[NSFWear](https://github.com/Villain-GH/NSFWear)**. `villain-wear.dll` loads `nsfwear.dll` when it sits beside it in `mods\`. It adds the NSFW tab, bare body layers, presets, strip rules, an adult gate and adult animations.
 - **To stay 100% SFW:** delete `nsfwear.dll` from `mods\`.
 - The GPU texture customizers (areola and vulva) need PengVIn's D3D12 texture hook, so they are off on Windows.
 
