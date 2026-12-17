@@ -84,6 +84,14 @@ copy /y "%~dp0villain-wear.dll" "%TARGET%\villain-wear.dll" >nul || (
     pause
     exit /b 1
 )
+rem the fur remesh (HD fursuit fit on both bodies) is read from this folder beside the DLL
+if exist "%~dp0villain-wear-meshpatch-fur\index.tsv" (
+    xcopy /e /i /y /q "%~dp0villain-wear-meshpatch-fur" "%TARGET%\villain-wear-meshpatch-fur" >nul || (
+        echo ERROR: Failed to copy the villain-wear-meshpatch-fur folder. Make sure the game is closed.
+        pause
+        exit /b 1
+    )
+)
 copy /y "%~dp0download-assets.bat" "%TARGET%\download-assets.bat" >nul
 if exist "%~dp0diagnose.bat" copy /y "%~dp0diagnose.bat" "%TARGET%\diagnose.bat" >nul
 for %%F in ("%~dp0VILLAIN-WEAR-README.md" "%~dp0NOTICE.md" "%~dp0NOTICE-Z-ROX.md" "%~dp0SOURCES.md") do (

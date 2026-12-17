@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 echo === Villain Wear Optional HD Card Thumbnails Downloader (Windows) ===
-echo Downloads and verifies villain-wear-captures-cutout\cards.pack (6,805 SFW card thumbnails).
+echo Downloads and verifies villain-wear-captures-cutout (cards.pack plus any cards.N.pack parts, SFW card thumbnails).
 echo All catalogs, wear styles, and local mesh fitting are built into Villain Wear — this pack is 100%% optional.
 echo Source: https://github.com/Villain-GH/villain-wear-assets
 echo.
@@ -37,7 +37,7 @@ set "EXTRACTED=%STAGE%\extracted"
 mkdir "%EXTRACTED%" || exit /b 1
 
 echo Downloading %PACK_LABEL%...
-curl.exe -fsSL --proto =https --connect-timeout 15 --max-time 300 -o "%ARCHIVE%" "%URL%"
+curl.exe -fsSL --proto =https --connect-timeout 15 --max-time 900 --max-filesize 536870912 -o "%ARCHIVE%" "%URL%"
 if errorlevel 1 (
     echo ERROR: Download failed. Check your internet connection and try again.
     rmdir /s /q "%STAGE%"
