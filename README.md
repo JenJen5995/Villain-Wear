@@ -1,4 +1,32 @@
-# Villain Wear for Windows and Linux
+<a name="top"></a>
+
+<h1 align="center">Villain Wear</h1>
+
+<h3 align="center">A Create-A-Character studio you can open anywhere in the game.<br>Clothing, hair, face, body, makeup, tattoos and fursuits on a live preview, native on Windows and Linux.</h3>
+
+<p align="center">
+  <a href="https://github.com/Villain-GH/Villain-Wear/releases/latest"><img src="https://img.shields.io/github/v/release/Villain-GH/Villain-Wear?style=for-the-badge&label=release&color=b91c1c" alt="Latest release"></a>
+  <a href="https://github.com/Villain-GH/Villain-Wear/releases"><img src="https://img.shields.io/github/downloads/Villain-GH/Villain-Wear/total?style=for-the-badge&label=downloads&color=2f855a" alt="Downloads"></a>
+  <a href="https://github.com/Villain-GH/Villain-Wear/stargazers"><img src="https://img.shields.io/github/stars/Villain-GH/Villain-Wear?style=for-the-badge&color=ffd678" alt="Stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-8a5cff?style=for-the-badge" alt="License: GPL-3.0-or-later"></a>
+  <br>
+  <img src="https://img.shields.io/badge/game-1.0.2.1-1f1f2e?style=for-the-badge" alt="Game version 1.0.2.1">
+  <img src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux%20(PengVIn)-1f1f2e?style=for-the-badge" alt="Runs on Windows and Linux (PengVIn)">
+  <img src="https://img.shields.io/badge/VISE-not%20needed-1f1f2e?style=for-the-badge" alt="VISE not needed">
+</p>
+
+<p align="center"><b>
+  <a href="#quick-install">Install</a> ·
+  <a href="#what-you-can-do">Features</a> ·
+  <a href="#see-it-in-action">Demos</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="https://github.com/Villain-GH/Villain-Wear/issues">Report a bug</a> ·
+  <a href="#source-code">Source</a> ·
+  <a href="https://github.com/Villain-GH/NSFWear">NSFWear</a>
+</b></p>
+
+---
 
 Villain Wear is a Create-A-Character studio you can open anywhere in the game. You can change clothing, hair, face, body, makeup, tattoos and fursuits on a live preview of your character, then press **Wear** to put the look on. It runs natively on both systems:
 
