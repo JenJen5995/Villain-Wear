@@ -130,5 +130,17 @@ PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn 
 ## Self-contained
 All item catalogs, wear styles, fur palettes, the story cast, animations and the 1.0.2.1 native table are built into `villain-wear.dll` and `libvillain_wear.so`, so you don't need VISE or catalog files. The only extras are the fursuit fit folder that ships with it and the optional card pictures.
 
+## Source code
+The source code for each release is attached to that release, one archive per system. For **v0.2.1**:
+
+| Archive | Builds | How it was established |
+|---|---|---|
+| `villain-wear-0.2.1-linux-source.tar.gz` | `libvillain_wear.so` (Linux, PengVIn) | Taken from the commit the binary was built from. Rebuilt in the original build directory, that commit gives a byte-identical `.so`. |
+| `villain-wear-0.2.1-windows-source-build-verified-snapshot.tar.gz` | `villain-wear.dll` (Windows) | A **build-verified source snapshot**: no archive was kept when the DLL was built, so the tree was put back together after the release and rebuilt. The rebuild differs from the released DLL in 12 bytes only, all in the link timestamp and PDB GUID fields. |
+
+Each archive has a `PROVENANCE.txt` (what it is, how it was checked, build environment, known gaps), build instructions, a script to compare your own build with the released binary, `LICENSE` and the third-party license texts. Check the archives against `SHA256SUMS-source.txt` on the release. Local file paths in tests, developer tools and comments were removed for publication; `PROVENANCE.txt` lists each edit.
+
+In the `SOURCES.md` and `NOTICE.md` tables, paths such as `dll/src/...` and `core/src/...` refer to the Windows archive. In the Linux archive, `dll/src/` is `mods/villain-wear/src/` and the other crates are under `mods/villain-wear/cac-menu/`.
+
 ## Credits
-See `NOTICE.md`, `NOTICE-Z-ROX.md` and `SOURCES.md`.
+See `NOTICE.md`, `NOTICE-Z-ROX.md` and `SOURCES.md`. Full license texts for the fonts, catalogs and libraries built into the binaries are in `THIRD-PARTY-LICENSES.txt` and `RUST-STD-COPYRIGHT.txt`.

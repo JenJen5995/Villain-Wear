@@ -13,9 +13,9 @@ Licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)
 
 ## Third-Party Credits
 
-Collected 2026-12-10 from findings/CF-license-audit.md and findings/CJ-body-shape.NOTICE-additions.md. The licence
-questions listed in CF (GPL-3.0 coverage of section_cam.rs, Menyoo names) are still open; this file only gathers the
-credits that are required either way.
+Collected 2026-12-10 from findings/CF-license-audit.md and findings/CJ-body-shape.NOTICE-additions.md. All modules
+of Villain Wear, including dll/src/section_cam.rs, are GPL-3.0-or-later; Menyoo's catalog names are GPL-3.0-or-later
+(both settled 2026-12-17, after the 0.2.1 release; this copy of the notice is updated to say so).
 
 - Preview copy, section camera, editor camera numbers, body shape sliders (method, game routine addresses, store chain):
   **KLVS and Z-ROX** (Modmee, GPL-3.0-or-later). NOTICE-Z-ROX.md is shipped beside this file, unchanged.
