@@ -16,9 +16,9 @@ if not exist "%DEST%" (
     exit /b 1
 )
 
-set "PACK_LABEL=villain-wear-captures-cutout (6,805 HD card thumbnails)"
-set "URL=https://codeload.github.com/Villain-GH/villain-wear-assets/tar.gz/28d993c904c8234f6fde4f93315d665062313305"
-set "WANT_SHA=116f151fd58f83b77ed3c49946b516942a886e6abdd1a1814f1d54a8139bdccc"
+set "PACK_LABEL=villain-wear-captures-cutout (14,436 HD card thumbnails)"
+set "URL=https://codeload.github.com/Villain-GH/villain-wear-assets/tar.gz/ffc5928ed04be65e7d65bece7888a8e89fe95381"
+set "WANT_SHA=c0e31cd3042edceeef1eedf9ba3b7fc09e973eeabcce9cb968463087ccfad2f1"
 
 where curl.exe >nul 2>&1 || (
     echo ERROR: curl.exe not found. Windows 10 1803+ or Windows 11 is required.

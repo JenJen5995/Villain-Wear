@@ -122,7 +122,7 @@ if not exist "%TARGET%\villain-wear-render.txt" (
 )
 
 echo.
-set /p "DL_ASSETS=Download optional HD Card Thumbnails pack (cards.pack, 6,805 cutout photos)? [Y/n]: "
+set /p "DL_ASSETS=Download optional HD Card Thumbnails pack (cards.pack, 14,436 cutout photos)? [Y/n]: "
 if /i not "%DL_ASSETS%"=="n" if /i not "%DL_ASSETS%"=="no" (
     call "%TARGET%\download-assets.bat" "%TARGET%"
 ) else (
