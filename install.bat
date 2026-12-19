@@ -92,6 +92,14 @@ if exist "%~dp0villain-wear-meshpatch-fur\index.tsv" (
         exit /b 1
     )
 )
+rem the female fur copies (fursuits fitted to Lucia) are read from this folder beside the DLL
+if exist "%~dp0villain-wear-furcopies\copies.tsv" (
+    xcopy /e /i /y /q "%~dp0villain-wear-furcopies" "%TARGET%\villain-wear-furcopies" >nul || (
+        echo ERROR: Failed to copy the villain-wear-furcopies folder. Make sure the game is closed.
+        pause
+        exit /b 1
+    )
+)
 copy /y "%~dp0download-assets.bat" "%TARGET%\download-assets.bat" >nul
 if exist "%~dp0diagnose.bat" copy /y "%~dp0diagnose.bat" "%TARGET%\diagnose.bat" >nul
 for %%F in ("%~dp0VILLAIN-WEAR-README.md" "%~dp0NOTICE.md" "%~dp0NOTICE-Z-ROX.md" "%~dp0SOURCES.md") do (
@@ -122,7 +130,7 @@ if not exist "%TARGET%\villain-wear-render.txt" (
 )
 
 echo.
-set /p "DL_ASSETS=Download optional HD Card Thumbnails pack (cards.pack, 14,436 cutout photos)? [Y/n]: "
+set /p "DL_ASSETS=Download optional HD Card Thumbnails pack (cards.pack, 6,805 cutout photos)? [Y/n]: "
 if /i not "%DL_ASSETS%"=="n" if /i not "%DL_ASSETS%"=="no" (
     call "%TARGET%\download-assets.bat" "%TARGET%"
 ) else (
