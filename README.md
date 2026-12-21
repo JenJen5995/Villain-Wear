@@ -6,7 +6,6 @@
 
 <p align="center">
   <a href="https://github.com/Villain-GH/Villain-Wear/releases/latest"><img src="https://img.shields.io/github/v/release/Villain-GH/Villain-Wear?style=for-the-badge&label=stable&color=b91c1c" alt="Latest stable release"></a>
-  <a href="https://github.com/Villain-GH/Villain-Wear/releases"><img src="https://img.shields.io/github/v/release/Villain-GH/Villain-Wear?include_prereleases&style=for-the-badge&label=alpha&color=d97706" alt="Latest alpha"></a>
   <a href="https://github.com/Villain-GH/Villain-Wear/releases"><img src="https://img.shields.io/github/downloads/Villain-GH/Villain-Wear/total?style=for-the-badge&label=downloads&color=2f855a" alt="Downloads"></a>
   <a href="https://github.com/Villain-GH/Villain-Wear/stargazers"><img src="https://img.shields.io/github/stars/Villain-GH/Villain-Wear?style=for-the-badge&color=ffd678" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-8a5cff?style=for-the-badge" alt="License: GPL-3.0-or-later"></a>
@@ -34,7 +33,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 - **Windows:** one drop-in plugin, **`villain-wear.dll`**, for most Windows launchers. It loads from the launcher's `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
 - **Linux:** a native PengVIn mod, **`libvillain_wear.so`**, switched on in the PengVIn Launcher's **Mods** tab.
 
-**Download** the **[latest stable release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** (v0.2.1), or the newest **[0.2.2 alpha](https://github.com/Villain-GH/Villain-Wear/releases)** to try what's coming. Features marked *(0.2.2 alpha)* below are only in the alpha.
+**Download** the **[latest stable release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** (v0.2.2).
 
 | System | File |
 |---|---|
@@ -65,8 +64,8 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 - **Wear another character.** You can wear another character's look, or switch to a different character model.
 - **Random look and Random character.** A random look picks a hairstyle, top, bottom, shoes, hair colour and garment dyes. Random never picks pieces known to show nudity or pieces the game does not draw on that body.
 - **Undo, Redo and Reset.** Each step goes back one change; Reset returns to the look of your last Wear.
-- **Move characters between installs** *(0.2.2 alpha)*. Export on the Looks tab writes the whole character (body, face, eye and hair colour, colourways and material colours) to one file; Import reads it on another install or launcher. NSFWear pieces and tones ride along in an encoded block, read back only where NSFWear is installed.
-- **Built-in Protagonist Swap** *(0.2.2 alpha)*. Play as another character; outfits from a home wardrobe or the car trunk go onto that character.
+- **Move characters between installs**. Export on the Looks tab writes the whole character (body, face, eye and hair colour, colourways and material colours) to one file; Import reads it on another install or launcher. NSFWear pieces and tones ride along in an encoded block, read back only where NSFWear is installed.
+- **Built-in Protagonist Swap**. Play as another character; outfits from a home wardrobe or the car trunk go onto that character.
 
 ### Clothing
 - **Every piece the game ships, as cards.** Tops, shirts, hoodies, jackets, dresses, pants, shorts, skirts, shoes, underwear, swimwear, outfits and more. Hovering a card previews it, clicking keeps it, and a held click combines it with what you wear.
@@ -75,7 +74,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 - **Clothes Fit.** Fit sliders in centimetres, plus garment jiggle and hip lift.
 - **NPC outfits.** NPC kits can be worn, and their styles load ahead of time.
 - **Saved outfits.** Save whole looks and put them back on later.
-- **The game's own wardrobe** *(0.2.2 alpha)*. Wear adds stock clothes you don't own yet to the character's wardrobe, so the game's Saved Outfits and the car trunk keep the look. Villain Wear's own and add-on items are never added to the save.
+- **The game's own wardrobe**. Wear adds stock clothes you don't own yet to the character's wardrobe, so the game's Saved Outfits and the car trunk keep the look. Villain Wear's own and add-on items are never added to the save.
 
 ### Face, body and skin
 - **Body sliders:** chest, waist, hips, butt, arms, legs and more, previewed live.
@@ -95,7 +94,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 ### Fursuits
 - **Full sets and single pieces:** Fox, Cat, Wolf and German Shepherd suits, masks, gloves, tails and feet.
 - **HD fit for both bodies.** The suits are refitted to Lucia's and Jason's bodies by the included `villain-wear-meshpatch-fur` folder, so arms, masks, chests and tails sit right.
-- **Lucia's own fit** *(0.2.2 alpha)*. The `villain-wear-furcopies` folder holds female-fitted copies of the suits, so Lucia and Jason each wear their own fit.
+- **Lucia's own fit**. The `villain-wear-furcopies` folder holds female-fitted copies of the suits, so Lucia and Jason each wear their own fit.
 - **Fur colours:** mask and fur colour zones with their own colour wheels.
 
 ### Modesty guard
@@ -109,7 +108,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 2. Run **`install.bat`** and point it at your launcher's **`mods`** folder (or its `bin` folder: `install.bat` then installs into `mods\`). It copies:
    - `villain-wear.dll`
    - the `villain-wear-meshpatch-fur` folder (the fursuit fit, about 3.5 MB)
-   - the `villain-wear-furcopies` folder (Lucia's fursuit fit, 0.2.2 alpha, about 5.5 MB)
+   - the `villain-wear-furcopies` folder (Lucia's fursuit fit, about 5.5 MB)
    - `villain-wear-render.txt` (only if you don't have one)
    - `download-assets.bat` and `diagnose.bat`
 
@@ -165,7 +164,7 @@ PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn 
 All item catalogs, wear styles, fur palettes, the story cast, animations and the 1.0.2.1 native table are built into `villain-wear.dll` and `libvillain_wear.so`, so you don't need VISE or catalog files. The only extras are the fursuit fit folder that ships with it and the optional card pictures.
 
 ## Source code
-The source code for each release is attached to that release. From **0.2.2-alpha.1** on it is one archive for both systems, `villain-wear-<version>-source.tar.gz`: the tree both binaries were built from, with `build.sh` (a container build for the portable Linux `.so`), `PROVENANCE.txt` (commit, build steps, binary hashes), `LICENSE` and the third-party license texts. Check it against `SHA256SUMS-source.txt` on that release.
+The full v0.2.2 Rust source tree (`mods/villain-wear`, `crates/pengvin-mod`, `Cargo.toml`, `build.sh`, `Containerfile`, `PROVENANCE.txt`) lives directly in this repository, and the corresponding source archive is also attached to each release. From **0.2.2-alpha.1** on it is one archive for both systems, `villain-wear-<version>-source.tar.gz`: the tree both binaries were built from, with `build.sh` (a container build for the portable Linux `.so`), `PROVENANCE.txt` (commit, build steps, binary hashes), `LICENSE` and the third-party license texts. Check it against `SHA256SUMS-source.txt` on that release.
 
 **v0.2.1** shipped one archive per system:
 
