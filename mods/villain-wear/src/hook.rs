@@ -400,6 +400,61 @@ pub fn hook_entry_after(
     Ok(Patch { at: entry, expected: found, new, what })
 }
 
+/// Like [`hook_entry_after`], but also chains onto an existing 14-byte `jmp [rip+0]` (`ff 25 00 00 00 00 <u64>`,
+/// e.g. Modmee / Kerosene) or 5-byte `jmp rel32` (`e9 <i32>`) detour already placed at `entry`. Returns `(patch, chained)`.
+pub fn hook_entry_after_chainable(
+    entry: usize,
+    prologue: &[u8],
+    after: After,
+    what: &'static str,
+) -> Result<(Patch, bool), String> {
+    if prologue.len() < 5 {
+        return Err(format!("{what}: prologue < 5 bytes"));
+    }
+    let mut found = vec![0u8; prologue.len()];
+    if !crate::mem::bytes(entry, &mut found) {
+        return Err(format!("{what}: unreadable at {entry:#x}"));
+    }
+    if found == prologue {
+        let code = after_stub(0, after as usize, prologue, entry + prologue.len());
+        let thunk = alloc_sealed(entry, &code)?;
+        let mut new = vec![0xE9];
+        new.extend(rel32(entry + 5, thunk)?);
+        new.resize(prologue.len(), 0x90);
+        return Ok((Patch { at: entry, expected: found, new, what }, false));
+    }
+    if found.len() >= 14 && found[..6] == [0xFF, 0x25, 0x00, 0x00, 0x00, 0x00] {
+        let prev = u64::from_le_bytes([
+            found[6], found[7], found[8], found[9], found[10], found[11], found[12], found[13],
+        ]) as usize;
+        if prev < 0x1_0000 || is_our_code(prev) {
+            return Err(format!("{what}: existing jmp [rip] target {prev:#x} at {entry:#x} is invalid or ours"));
+        }
+        let code = after_stub(0, after as usize, &[], prev);
+        let thunk = alloc_sealed(entry, &code)?;
+        let mut new = vec![0xFF, 0x25, 0x00, 0x00, 0x00, 0x00];
+        new.extend((thunk as u64).to_le_bytes());
+        return Ok((Patch { at: entry, expected: found[..14].to_vec(), new, what }, true));
+    }
+    if found.len() >= 5 && found[0] == 0xE9 {
+        let rel = i32::from_le_bytes([found[1], found[2], found[3], found[4]]);
+        let prev = (entry as i64 + 5 + i64::from(rel)) as usize;
+        if prev < 0x1_0000 || is_our_code(prev) {
+            return Err(format!("{what}: existing jmp rel32 target {prev:#x} at {entry:#x} is invalid or ours"));
+        }
+        let code = after_stub(0, after as usize, &[], prev);
+        let thunk = alloc_sealed(entry, &code)?;
+        let mut new = vec![0xE9];
+        new.extend(rel32(entry + 5, thunk)?);
+        return Ok((Patch { at: entry, expected: found[..5].to_vec(), new, what }, true));
+    }
+    Err(format!(
+        "{what}: bytes at {entry:#x} are {:02x?}, expected {:02x?} (or jmp detour)",
+        &found[..found.len().min(16)],
+        &prologue[..prologue.len().min(16)]
+    ))
+}
+
 pub fn hook_entry_after_tagged(
     entry: usize,
     prologue: &[u8],
@@ -785,5 +840,55 @@ mod thunk_tests {
         assert_eq!(aligned.len(), unaligned.len() + 21);
         assert!(aligned.windows(4).any(|w| w == [0x48, 0x83, 0xE4, 0xF0]));
         assert!(aligned.windows(5).any(|w| w == [0x48, 0x8B, 0x64, 0x24, 0x28]));
+    }
+
+    #[test]
+    fn after_chainable_runs_foreign_detour_then_after_and_validates_targets() {
+        static SEEN_ARG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        unsafe extern "win64" fn after_cb(arg: usize) {
+            SEEN_ARG.store(arg, std::sync::atomic::Ordering::SeqCst);
+        }
+        // SAFETY: private executable test page
+        let page = unsafe {
+            libc::mmap(std::ptr::null_mut(), 4096, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0)
+        };
+        assert_ne!(page, libc::MAP_FAILED);
+        let base = page as usize;
+        // Foreign detour target: mov rax, rcx; add rax, 7; ret
+        let foreign = [0x48u8, 0x89, 0xC8, 0x48, 0x83, 0xC0, 0x07, 0xC3];
+        let stub = after_stub(0, after_cb as *const () as usize, &[], base + 0x200);
+        unsafe {
+            std::ptr::copy_nonoverlapping(stub.as_ptr(), base as *mut u8, stub.len());
+            std::ptr::copy_nonoverlapping(foreign.as_ptr(), (base + 0x200) as *mut u8, foreign.len());
+            assert_eq!(libc::mprotect(page, 4096, libc::PROT_READ | libc::PROT_EXEC), 0);
+        }
+        SEEN_ARG.store(0, std::sync::atomic::Ordering::SeqCst);
+        let f = unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(usize) -> usize>(base) };
+        assert_eq!(unsafe { f(0x1234_5000) }, 0x1234_5007);
+        assert_eq!(SEEN_ARG.load(std::sync::atomic::Ordering::SeqCst), 0x1234_5000);
+
+        let long_prologue = [0x90u8; 19];
+        // Null ff 25 target rejected
+        let mut null_abs = [0u8; 19];
+        null_abs[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+        let err = hook_entry_after_chainable(null_abs.as_ptr() as usize, &long_prologue, after_cb, "pose").unwrap_err();
+        assert!(err.contains("invalid or ours"), "unexpected error: {err}");
+        // Valid ff 25 target (Modmee/Kerosene style) passes detour parsing and reaches alloc_sealed
+        let mut valid_abs = [0x90u8; 19];
+        valid_abs[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+        valid_abs[6..14].copy_from_slice(&((base + 0x200) as u64).to_le_bytes());
+        let err = hook_entry_after_chainable(valid_abs.as_ptr() as usize, &long_prologue, after_cb, "pose").unwrap_err();
+        assert!(err.contains("host unavailable"), "expected chaining to reach alloc_sealed, got: {err}");
+        // Valid e9 target passes detour parsing and reaches alloc_sealed
+        let mut valid_rel = [0x90u8; 19];
+        valid_rel[0] = 0xE9;
+        valid_rel[1..5].copy_from_slice(&0x100i32.to_le_bytes());
+        let err = hook_entry_after_chainable(valid_rel.as_ptr() as usize, &long_prologue, after_cb, "pose").unwrap_err();
+        assert!(err.contains("host unavailable"), "expected rel32 chaining to reach alloc_sealed, got: {err}");
+        // Non-detour mismatch rejected
+        let bad = [0xCCu8; 19];
+        let err = hook_entry_after_chainable(bad.as_ptr() as usize, &long_prologue, after_cb, "pose").unwrap_err();
+        assert!(err.contains("or jmp detour"), "unexpected error: {err}");
+        unsafe { libc::munmap(page, 4096) };
     }
 }

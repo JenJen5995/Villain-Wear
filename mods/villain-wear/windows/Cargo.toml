@@ -1,6 +1,6 @@
 [package]
 name = "villain-wear-windows"
-version = "0.2.2"
+version = "0.2.21"
 edition = "2024"
 description = "Villain Wear for Windows: the native DLL. Shares the menu crates (../cac-menu) and the platform-free modules (../src) with the PengVIn build; only the Windows integration lives in src/ here."
 authors = ["Villain <https://github.com/Villain-GH>"]

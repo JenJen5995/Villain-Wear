@@ -336,6 +336,7 @@ pub struct Takeover {
     addon_tab_shown: bool,
     mask_hide_tab_shown: bool,
     capture_updo_shown: bool,
+    capture_shirtless_shown: bool,
     /// A `TakeoverCmd::Rebase` is waiting for pswap to dress the player: the step clock at the first step since (None
     /// until then). The copy is left alone while it is set.
     rebase_wait: Option<Option<u64>>,

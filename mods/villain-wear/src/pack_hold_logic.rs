@@ -85,6 +85,32 @@ pub fn owned(look: &[u32], owners: &Owners) -> Vec<(u32, u64)> {
     look.iter().filter_map(|i| owners.get(i).map(|o| (*i, o.key))).collect()
 }
 
+/// Probe items from four unrelated NPC packs that the stock title does not load at spawn:
+/// `ie_polcc_m_00` (Fox shoes, pack 2571), `ag_beu_m_00` (Apex suit, pack 972),
+/// `ex_discohs_m_00` (animal onesie, pack 2174), and `cs_mandy` (parlor bra).
+/// When all four are already resident without any active hold, a startup-merged ped-kit file is loaded.
+pub const MERGED_KIT_PROBES: [(u32, u64); 4] = [
+    (0x07e7_5ff4, 0xc10b_46c5_b409_c8e8),
+    (0x6515_cecd, 0x8405_23a8_d5e0_6b7f),
+    (0x8335_0801, 0xa49b_6fa4_011a_1447),
+    (crate::probe_logic::PARLOR_BRA, crate::parlor_logic::MANDY_MODEL),
+];
+
+/// True when every unrelated probe item is already resident in the title's metaped store and none of their
+/// owners is currently held by `pack_hold` (distinguishes a startup-merged kit file from a held pack or a single
+/// passing street NPC).
+pub fn detect_merged_kit(holds: &HashMap<u64, Hold>, mut is_known: impl FnMut(u32) -> bool) -> bool {
+    MERGED_KIT_PROBES
+        .iter()
+        .all(|&(item, owner)| !holds.contains_key(&owner) && is_known(item))
+}
+
+/// Whether `item` still needs a `pack_hold` owner request: skipped only when a startup-merged ped-kit file is
+/// detected AND `item` itself is already resident in the metaped store (partial merged kits still fall back cleanly).
+pub fn need_item_hold(merged_kit: bool, is_known: bool) -> bool {
+    !(merged_kit && is_known)
+}
+
 // ---------------------------------------------------------------------------------------------------- timings
 
 /// The look request alone gets this long; then the model + outfit request is added (Kerosene: looks in ~0.5 s).
@@ -541,6 +567,23 @@ mod tests {
 
     fn asks(a: &[Act], route: Route) -> usize {
         a.iter().filter(|x| matches!(x, Act::Ask { route: r, .. } if *r == route)).count()
+    }
+
+    #[test]
+    fn merged_kit_detection_and_fast_path() {
+        let mut t = Table::default();
+        // All four unrelated probe items already known with zero active holds -> merged kit detected.
+        assert!(detect_merged_kit(&t.holds, |_| true));
+        // Missing even one probe -> not a merged kit (guards against a single passing street NPC).
+        assert!(!detect_merged_kit(&t.holds, |i| i != MERGED_KIT_PROBES[0].0));
+        // If we are holding any probe owner ourselves -> must not trigger merged kit detection.
+        let _ = t.want(MERGED_KIT_PROBES[0].1, MERGED_KIT_PROBES[0].0, 100);
+        assert!(!detect_merged_kit(&t.holds, |_| true));
+        // Per-item fast-path: skip hold only when merged_kit AND item is actually known (partial merged kits fall back).
+        assert!(!need_item_hold(true, true));
+        assert!(need_item_hold(true, false));
+        assert!(need_item_hold(false, true));
+        assert!(need_item_hold(false, false));
     }
 
     #[test]

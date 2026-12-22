@@ -176,11 +176,20 @@ impl App {
             }
             Tab::Face => {
                 self.header(g, "Face", "Each feature is its own control");
-                let r = self.face_notice_rect(self.page_panel());
+                let why = crate::face_panel::reason();
+                let msg = if why.is_empty() {
+                    "Face editing is not available yet".to_string()
+                } else {
+                    format!("Face editing unavailable: {why}")
+                };
+                let mut r = self.face_notice_rect(self.page_panel());
+                if !why.is_empty() {
+                    r.h = r.h.max(120.0);
+                }
                 g.rrect(r, RADIUS, WARNING.faded(0.12));
                 g.stroke(r, RADIUS, 1.5, WARNING.faded(0.5));
                 icon(g, Icon::Lock, r.x + 36.0, r.y + 46.0, 28.0, WARNING);
-                g.paragraph("Face editing is not available yet", Rect::new(r.x + 72.0, r.y + 16.0, r.w - 96.0, 60.0), T_BODY, Weight::Regular, IVORY, 3);
+                g.paragraph(&msg, Rect::new(r.x + 72.0, r.y + 16.0, r.w - 96.0, r.h - 28.0), T_BODY, Weight::Regular, IVORY, 4);
             }
             Tab::Character => self.draw_character(g),
             Tab::Settings => {

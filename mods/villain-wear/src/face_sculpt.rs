@@ -166,6 +166,9 @@ static HIP_LIFT: AtomicU32 = AtomicU32::new(0);
 /// True while the primary target is seated in or on a vehicle (script thread).
 static HL_SEATED: AtomicBool = AtomicBool::new(false);
 static FAULTS: AtomicU32 = AtomicU32::new(0);
+static FAULT_CODE: AtomicU32 = AtomicU32::new(0);
+static FAULT_ADDR: AtomicUsize = AtomicUsize::new(0);
+static FAULT_DATA: AtomicUsize = AtomicUsize::new(0);
 /// Bindings no longer live: `(raw_ptr, retired_at_ms)`, freed once `BUSY == 0` and at least `RETIRE_DELAY_MS` elapsed.
 static OLD: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
 static HOOKED: AtomicBool = AtomicBool::new(false);
@@ -775,9 +778,13 @@ unsafe extern "win64" fn pose_cb(skel: usize) {
         let Some(mut body) = set.body.try_lock_spins(256) else { return };
         let res = crate::guard::guarded(|| apply(set.skel, set.extra_slot, &mut body));
         drop(body);
-        if res.is_err() {
+        if let Err(f) = res {
             let _ = LIVE.compare_exchange(p, std::ptr::null_mut(), AcqRel, Relaxed);
-            FAULTS.fetch_add(1, Relaxed);
+            if FAULTS.fetch_add(1, Relaxed) == 0 {
+                FAULT_CODE.store(f.code, Relaxed);
+                FAULT_ADDR.store(f.address, Relaxed);
+                FAULT_DATA.store(f.data, Relaxed);
+            }
         }
     } else {
         for slot in &EXTRA {
@@ -788,9 +795,13 @@ unsafe extern "win64" fn pose_cb(skel: usize) {
                 let Some(mut body) = set.body.try_lock_spins(256) else { break };
                 let res = crate::guard::guarded(|| apply(set.skel, set.extra_slot, &mut body));
                 drop(body);
-                if res.is_err() {
+                if let Err(f) = res {
                     let _ = slot.compare_exchange(ep, std::ptr::null_mut(), AcqRel, Relaxed);
-                    FAULTS.fetch_add(1, Relaxed);
+                    if FAULTS.fetch_add(1, Relaxed) == 0 {
+                        FAULT_CODE.store(f.code, Relaxed);
+                        FAULT_ADDR.store(f.address, Relaxed);
+                        FAULT_DATA.store(f.data, Relaxed);
+                    }
                 }
                 break;
             }
@@ -953,6 +964,20 @@ fn rd(a: usize) -> Option<usize> {
 fn site_ok(base: usize, s: &Site) -> bool {
     let mut b = vec![0u8; s.bytes.len()];
     crate::mem::bytes(base + s.rva, &mut b) && b == s.bytes
+}
+
+fn call_site_ok(base: usize, s: &Site) -> bool {
+    let mut b = vec![0u8; s.bytes.len()];
+    crate::mem::bytes(base + s.rva, &mut b) && crate::hook::call_site_ok(&b, s.bytes)
+}
+
+fn site_head_hex(base: usize, rva: usize) -> String {
+    let mut b = [0u8; 8];
+    if crate::mem::bytes(base + rva, &mut b) {
+        format!("{:02x?}", b)
+    } else {
+        "unreadable".to_string()
+    }
 }
 
 struct Skel {
@@ -1320,6 +1345,7 @@ fn disable(why: &str) {
     g.ready = false;
     g.reason = why.to_string();
     drop(g);
+    crate::log(&format!("face_sculpt: disabled: {why}"));
     note("disabled", why);
 }
 
@@ -1431,6 +1457,7 @@ fn save_all(model: u64) {
 pub fn place_early(game: usize) {
     if ENABLED.load(Relaxed) || JIGGLE_ON.load(Relaxed) {
         if let Err(why) = install_hook(game) {
+            crate::log(&format!("face_sculpt: early pose hook deferred: {why}"));
             note_with("hook_early", || why.clone());
         }
         install_hl_hooks(game);
@@ -1747,7 +1774,7 @@ fn install_hook(base: usize) -> Result<(), String> {
     if HOOKED.load(Acquire) {
         return Ok(());
     }
-    let patch = crate::hook::hook_entry_after(base + S_SKEL_POSE.rva, S_SKEL_POSE.bytes, pose_cb, "face_pose_hook")?;
+    let (patch, chained) = crate::hook::hook_entry_after_chainable(base + S_SKEL_POSE.rva, S_SKEL_POSE.bytes, pose_cb, "face_pose_hook")?;
     let patches = [patch];
     match crate::hook::write_live(&patches) {
         Ok(_) => {
@@ -1760,7 +1787,9 @@ fn install_hook(base: usize) -> Result<(), String> {
                 *g = Some(patch);
             }
             HOOKED.store(true, Release);
-            note_with("hook", || format!("in place at {:#x}", base + S_SKEL_POSE.rva));
+            let tag = if chained { " (chained onto existing detour)" } else { "" };
+            crate::log(&format!("face_sculpt: pose hook in place at {:#x}{tag}", base + S_SKEL_POSE.rva));
+            note_with("hook", || format!("in place at {:#x}{tag}", base + S_SKEL_POSE.rva));
             Ok(())
         }
         Err(f) => Err(format!("{} (modified={})", f.reason, f.modified)),
@@ -1815,11 +1844,23 @@ pub fn tick() {
     }
     if !st.checked {
         st.checked = true;
-        // the pose routine carries our hook once placed at start (its bytes were checked when it went in)
-        let pose_ok = HOOKED.load(Acquire) || site_ok(base, &S_SKEL_POSE);
-        let rest = [&S_SKEL_UPDATE, &S_SKEL_WORLD_POS, &S_SKEL_WORLD_ROT, &S_BONE_ID_TO_IDX];
-        if !pose_ok || !rest.iter().all(|s| site_ok(base, s)) {
-            disable("game routines are not what this build expects (byte check failed; Modmee loaded too?)");
+        // the pose routine carries our hook once placed at start, or another mod's jmp detour we can chain onto
+        let pose_ok = HOOKED.load(Acquire) || call_site_ok(base, &S_SKEL_POSE);
+        let rest: [(&str, &Site); 4] = [
+            ("S_SKEL_UPDATE", &S_SKEL_UPDATE),
+            ("S_SKEL_WORLD_POS", &S_SKEL_WORLD_POS),
+            ("S_SKEL_WORLD_ROT", &S_SKEL_WORLD_ROT),
+            ("S_BONE_ID_TO_IDX", &S_BONE_ID_TO_IDX),
+        ];
+        let bad_call = rest.iter().find(|(_, s)| !call_site_ok(base, s));
+        if !pose_ok || bad_call.is_some() {
+            let detail = if !pose_ok {
+                format!("S_SKEL_POSE (+{:#x}) bytes {}", S_SKEL_POSE.rva, site_head_hex(base, S_SKEL_POSE.rva))
+            } else {
+                let (name, s) = bad_call.unwrap();
+                format!("{name} (+{:#x}) bytes {}", s.rva, site_head_hex(base, s.rva))
+            };
+            disable(&format!("title routine check failed at {detail}"));
             return;
         }
         let mut g = fp::lock();
@@ -1827,10 +1868,15 @@ pub fn tick() {
         g.reason.clear();
         drop(g);
         jg::lock().enabled = jig_on;
+        crate::log(&format!("face_sculpt: enabled (face={face_on} jiggle={jig_on})"));
         note_with("enabled", || format!("sites checked face={face_on} jiggle={jig_on}"));
     }
     if FAULTS.load(Relaxed) > 0 {
-        disable("a fault inside the pose callback");
+        let code = FAULT_CODE.load(Relaxed);
+        let addr = FAULT_ADDR.load(Relaxed);
+        let data = FAULT_DATA.load(Relaxed);
+        let rva = addr.wrapping_sub(base);
+        disable(&format!("fault inside pose callback (code={code:#x} addr={addr:#x} rva={rva:#x} data={data:#x})"));
         return;
     }
     if HL_FAULTS.load(Relaxed) > 0 && !st.hl_fault_logged {

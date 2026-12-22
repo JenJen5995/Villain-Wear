@@ -482,21 +482,44 @@ fn log_diag_summary(cfg: &str) {
         yn("villain-wear-meshpatch/index.tsv"),
     ));
     let mut mods = Vec::new();
-    for dll in ["xinput1_4.dll", "vise_core.dll", "dxgi.dll", "dinput8.dll", "version.dll", "protagonist-swap.dll"] {
-        if dir.join(dll).is_file() {
-            mods.push(dll.to_string());
-        }
-    }
-    if let Ok(rd) = std::fs::read_dir(dir.join("plugins")) {
-        for entry in rd.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let low = name.to_ascii_lowercase();
-            if low.ends_with(".asi") || low.ends_with(".dll") {
-                mods.push(format!("plugins/{name}"));
+    let skip_self = |low: &str| matches!(low, "villain-wear.dll" | "nsfwear.dll");
+    let mut scan_dir = |folder: &Path, prefix: &str, only_mod_like: bool| {
+        if let Ok(rd) = std::fs::read_dir(folder) {
+            for entry in rd.flatten() {
+                if !entry.path().is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let low = name.to_ascii_lowercase();
+                if skip_self(&low) || !(low.ends_with(".asi") || low.ends_with(".dll")) {
+                    continue;
+                }
+                if only_mod_like && low.ends_with(".dll") {
+                    let known_mod = matches!(
+                        low.as_str(),
+                        "xinput1_4.dll" | "vise_core.dll" | "dxgi.dll" | "dinput8.dll" | "version.dll" | "winmm.dll" | "protagonist-swap.dll"
+                    ) || low.contains("modmee") || low.contains("kerosene") || low.contains("menyoo") || low.contains("vise");
+                    if !known_mod {
+                        continue;
+                    }
+                }
+                mods.push(format!("{prefix}{name}"));
             }
         }
+    };
+    scan_dir(dir, "", false);
+    scan_dir(&dir.join("plugins"), "plugins/", false);
+    if let Some(parent) = dir.parent() {
+        scan_dir(parent, "../", true);
+        scan_dir(&parent.join("plugins"), "../plugins/", false);
     }
     mods.sort();
+    mods.dedup();
+    if mods.len() > 40 {
+        let extra = mods.len() - 40;
+        mods.truncate(40);
+        mods.push(format!("(+{extra} more)"));
+    }
     log(&format!(
         "[diag] sibling mods: {}",
         if mods.is_empty() { "none".to_string() } else { mods.join(", ") }

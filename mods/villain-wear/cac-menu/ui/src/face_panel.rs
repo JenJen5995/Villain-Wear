@@ -93,6 +93,11 @@ pub fn enabled() -> bool {
     fp::lock().enabled
 }
 
+/// Reason Face editing is locked or waiting, when known.
+pub fn reason() -> String {
+    fp::lock().reason.clone()
+}
+
 /// Reset all, the eye colour's rows (Eyes page), then the sliders.
 fn focus_list(part: Part) -> Vec<Foc> {
     let mut v = vec![Foc::Reset];

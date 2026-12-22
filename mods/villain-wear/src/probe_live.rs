@@ -82,7 +82,7 @@ pub(crate) fn emit_lazy(prefix: &str, what: &str, detail: impl FnOnce() -> Strin
 const MAIN_LOG_EVENTS: &[&str] = &[
     "add_items_colourway_refused", "add_items_eye_refused", "add_items_fault", "add_items_fur_refused", "add_items_refused",
     "add_items_skin_refused", "coll_own_refused", "coll_parlor_own_refused", "coll_timeout", "coll_var_no_default",
-    "collection_apply_failed", "copy_not_wearing_item", "fur_capture_write_failed", "hair_missing", "item_key_not_the_titles",
+    "collection_apply_failed", "copy_not_wearing_item", "face_disabled", "face_hook_early", "fur_capture_write_failed", "hair_missing", "item_key_not_the_titles",
     "item_not_in_table", "item_not_worn", "mesh_patch_refused", "player_wear_failed", "player_wear_live_failed",
     "player_wear_refused", "takeover_addon_unshown", "takeover_apply_look_empty", "takeover_coll_failed",
     "takeover_cover_missing", "takeover_fault", "takeover_fault_detail", "takeover_fur_unshown", "takeover_hair_missing",
@@ -267,8 +267,13 @@ pub fn configure(base: usize, cfg_text: &str, frame_hook_on: bool) {
     crate::body_shape::ENABLED.store(cac_body_pure::parse_config(cfg_text), std::sync::atomic::Ordering::Relaxed);
     // `hair_hit = on|off` (default on): hair collides with the written body size (Modmee 0.41.1 hairhit.inc)
     crate::hair_hit::configure(cfg_text);
-    // `face_sculpt = on|off` (default off): Face tab, bone sliders on a pose hook (findings/CZ-modmee-port.md; Modmee, KLVS and Z-ROX)
-    crate::face_sculpt::ENABLED.store(cac_body_pure::face::parse_config(cfg_text), std::sync::atomic::Ordering::Relaxed);
+    // `face_sculpt = on|off` (default on): Face tab, bone sliders on a pose hook (findings/CZ-modmee-port.md; Modmee, KLVS and Z-ROX)
+    let face_on = cac_body_pure::face::parse_config(cfg_text);
+    crate::face_sculpt::ENABLED.store(face_on, std::sync::atomic::Ordering::Relaxed);
+    if !face_on {
+        cac_body_pure::face::lock().reason = "Turned off in villain-wear-render.txt (set face_sculpt = on).".to_string();
+        crate::log("face_sculpt: off (face_sculpt = off in villain-wear-render.txt)");
+    }
     // `hair_colour = on|off` (default on): Hair tab any colour, Modmee's colour sets (findings/DY-hair-colour.md; KLVS and Z-ROX)
     crate::hair_colour::configure(cfg_text);
     // `skin_tone = on|off` (default on): Body tab skin tone, Modmee's skin presets (KLVS and Z-ROX)

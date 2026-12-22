@@ -299,6 +299,13 @@ pub fn code_needs_updo(code: Code) -> bool {
     false
 }
 
+/// True when card capture frames lower-body garments (`legs` / `hips` / `pelvis_close`): temporarily strips male
+/// upper-body clothing on both the base shot and each item shot so a hanging shirt never hides Jason's pants,
+/// shorts, or underwear.
+pub fn code_needs_shirtless(code: Code) -> bool {
+    matches!(code_view(code), 2 | 10 | 14)
+}
+
 /// Exact camera azimuth (radians, 0 = front, + = ped left, - = ped right): parlor-calibrated preset when set,
 /// else the coarse quadrant turn (`quadrant_facing`).
 pub fn code_facing(code: Code) -> f32 {

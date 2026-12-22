@@ -312,6 +312,7 @@ impl Takeover {
         self.addon_tab_shown = addon_tab_on();
         self.mask_hide_tab_shown = mask_hide_tab_on();
         self.capture_updo_shown = capture_updo_on();
+        self.capture_shirtless_shown = capture_shirtless_on();
         let Composed { mut look, replaced, stripped } = comp;
         // the newest piece takes its game slot from older ones before the dress (owner 12-17: a Random jacket over
         // coveralls left her bare): the modesty guard then sees what will really be worn and covers it in the same dress
@@ -801,9 +802,10 @@ impl Takeover {
                 }
                 // parlor mode, add-on tab strip, or a re-post asked for (`MAT_OVERRIDE_DIRTY`): re-show current pick once
                 let mat_dirty = self.coll_job.is_none() && MAT_OVERRIDE_DIRTY.swap(false, std::sync::atomic::Ordering::AcqRel);
-                if (parlor_on() != self.parlor_shown || addon_tab_on() != self.addon_tab_shown || mask_hide_tab_on() != self.mask_hide_tab_shown || capture_updo_on() != self.capture_updo_shown || mat_dirty) && self.coll_job.is_none() {
-                    log("takeover_parlor", &[("on", parlor_on().to_string()), ("addon_tab", addon_tab_on().to_string()), ("updo", capture_updo_on().to_string()), ("mat_dirty", mat_dirty.to_string()), ("item", format!("{item:08x}"))]);
-                    return self.coll_post(now, Some(item), if mat_dirty { Post::Whole("repost") } else { Post::Change }, s, dress, log);
+                let shirtless_flip = capture_shirtless_on() != self.capture_shirtless_shown;
+                if (parlor_on() != self.parlor_shown || addon_tab_on() != self.addon_tab_shown || mask_hide_tab_on() != self.mask_hide_tab_shown || capture_updo_on() != self.capture_updo_shown || shirtless_flip || mat_dirty) && self.coll_job.is_none() {
+                    log("takeover_parlor", &[("on", parlor_on().to_string()), ("addon_tab", addon_tab_on().to_string()), ("updo", capture_updo_on().to_string()), ("shirtless", capture_shirtless_on().to_string()), ("mat_dirty", mat_dirty.to_string()), ("item", format!("{item:08x}"))]);
+                    return self.coll_post(now, Some(item), if mat_dirty { Post::Whole("repost") } else if shirtless_flip { Post::Whole("shirtless") } else { Post::Change }, s, dress, log);
                 }
                 if let Some(how) = self.material_now(log) {
                     return self.coll_post(now, Some(item), how, s, dress, log);
@@ -889,9 +891,10 @@ impl Takeover {
                         return self.coll_post(now, Some(g_item), Post::Again, s, dress, log);
                     }
                 }
-                if self.pinned.is_none() && capture_updo_on() != self.capture_updo_shown && self.coll_job.is_none() {
-                    log("takeover_updo", &[("on", capture_updo_on().to_string())]);
-                    return self.coll_post(now, None, Post::Change, s, dress, log);
+                if self.pinned.is_none() && (capture_updo_on() != self.capture_updo_shown || capture_shirtless_on() != self.capture_shirtless_shown) && self.coll_job.is_none() {
+                    let shirtless_flip = capture_shirtless_on() != self.capture_shirtless_shown;
+                    log("takeover_updo", &[("on", capture_updo_on().to_string()), ("shirtless", capture_shirtless_on().to_string())]);
+                    return self.coll_post(now, None, if shirtless_flip { Post::Whole("shirtless") } else { Post::Change }, s, dress, log);
                 }
                 if let Some(item) = self.pinned {
                     // an outfit that is not in the table (the placeholder card, a table read again since): nothing shown

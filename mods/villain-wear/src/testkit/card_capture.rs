@@ -537,6 +537,7 @@ pub fn ui_tick(menu_open: bool, owner_input: bool) {
     }
     if !ON.load(Relaxed) {
         crate::probe_logic::CAPTURE_UPDO.store(false, Relaxed);
+        crate::probe_logic::CAPTURE_SHIRTLESS.store(false, Relaxed);
         // Live browsing with card_capture = off still needs bone-aimed tattoo cameras from MENU_AIM / MENU_AIM_OVERRIDE.
         let menu_aim = if menu_open { crate::section_cam::MENU_AIM.load(Relaxed) } else { 0 };
         let menu_ovr = if menu_open { crate::section_cam::MENU_AIM_OVERRIDE.load(Relaxed) } else { 0 };
@@ -719,6 +720,7 @@ pub fn ui_tick(menu_open: bool, owner_input: bool) {
     // the tattoo block: the copy in parlor mode while the driver's view code says so (base and every tattoo card)
     crate::probe_logic::PARLOR_CAPTURE.store(u.driver.view_override().is_some_and(|v| v & l::PARLOR_BIT != 0), Relaxed);
     crate::probe_logic::CAPTURE_UPDO.store(u.driver.view_override().is_some_and(l::code_needs_updo), Relaxed);
+    crate::probe_logic::CAPTURE_SHIRTLESS.store(u.driver.view_override().is_some_and(l::code_needs_shirtless), Relaxed);
     // a group of tattoos Mandy cannot show: on the clean Lucia copy
     crate::parlor::CAPTURE_ON_LUCIA.store(u.driver.view_override().is_some_and(|v| v & l::LUCIA_BIT != 0), Relaxed);
     // a tattoo's aim bone & parlor azimuth/dist override for the section camera, 0 = the view's own framing

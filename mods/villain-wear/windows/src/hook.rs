@@ -438,6 +438,64 @@ pub fn hook_entry_after(entry: usize, prologue: &[u8], after: After, what: &'sta
     Ok(Patch { at: entry, expected: prologue.to_vec(), new: jump, what })
 }
 
+/// Like [`hook_entry_after`], but also chains onto an existing 14-byte `jmp [rip+0]` (`ff 25 00 00 00 00 <u64>`,
+/// e.g. Modmee / Kerosene) or 5-byte `jmp rel32` (`e9 <i32>`) detour already placed at `entry`. Returns `(patch, chained)`.
+pub fn hook_entry_after_chainable(entry: usize, prologue: &[u8], after: After, what: &'static str) -> Result<(Patch, bool), String> {
+    if prologue.len() < 5 {
+        return Err(format!("{what}: prologue shorter than a jump"));
+    }
+    let mut found = vec![0u8; prologue.len()];
+    if !crate::mem::bytes(entry, &mut found) {
+        return Err(format!("{what}: unreadable at {entry:#x}"));
+    }
+    let place_after = |replaced: &[u8], resume: usize| -> Result<usize, String> {
+        let code = after_stub(0, after as usize, replaced, resume);
+        let page = place(entry, &code)?;
+        let rf = (page + AFTER_RF) as *const windows_sys::Win32::System::Diagnostics::Debug::IMAGE_RUNTIME_FUNCTION_ENTRY;
+        // SAFETY: a function table entry inside our own executable page, RVAs relative to the page.
+        let registered = unsafe { windows_sys::Win32::System::Diagnostics::Debug::RtlAddFunctionTable(rf, 1, page as u64) };
+        if !registered {
+            crate::probe_live::emit_ext("hook_unwind_not_registered", &[("what", what.to_string())]);
+        }
+        Ok(page)
+    };
+    if found == prologue {
+        let page = place_after(prologue, entry + prologue.len())?;
+        let mut jump = vec![0xE9];
+        jump.extend(rel32(entry + 5, page)?);
+        jump.resize(prologue.len(), 0x90);
+        return Ok((Patch { at: entry, expected: prologue.to_vec(), new: jump, what }, false));
+    }
+    if found.len() >= 14 && found[..6] == [0xFF, 0x25, 0x00, 0x00, 0x00, 0x00] {
+        let prev = u64::from_le_bytes([
+            found[6], found[7], found[8], found[9], found[10], found[11], found[12], found[13],
+        ]) as usize;
+        if prev < 0x1_0000 || is_our_code(prev) {
+            return Err(format!("{what}: existing jmp [rip] target {prev:#x} at {entry:#x} is invalid or ours"));
+        }
+        let page = place_after(&[], prev)?;
+        let mut new = vec![0xFF, 0x25, 0x00, 0x00, 0x00, 0x00];
+        new.extend((page as u64).to_le_bytes());
+        return Ok((Patch { at: entry, expected: found[..14].to_vec(), new, what }, true));
+    }
+    if found.len() >= 5 && found[0] == 0xE9 {
+        let rel = i32::from_le_bytes([found[1], found[2], found[3], found[4]]);
+        let prev = (entry as i64 + 5 + i64::from(rel)) as usize;
+        if prev < 0x1_0000 || is_our_code(prev) {
+            return Err(format!("{what}: existing jmp rel32 target {prev:#x} at {entry:#x} is invalid or ours"));
+        }
+        let page = place_after(&[], prev)?;
+        let mut new = vec![0xE9];
+        new.extend(rel32(entry + 5, page)?);
+        return Ok((Patch { at: entry, expected: found[..5].to_vec(), new, what }, true));
+    }
+    Err(format!(
+        "{what}: bytes at {entry:#x} are {:02x?}, expected {:02x?} (or jmp detour)",
+        &found[..found.len().min(16)],
+        &prologue[..prologue.len().min(16)]
+    ))
+}
+
 /// Called AFTER the hooked routine returned, with its first argument (rcx at entry), the address its caller returns
 /// to, and the tag given to [`hook_entry_after_tagged`] (which hooked routine this is).
 pub type AfterTagged = unsafe extern "win64" fn(usize, usize, u64);

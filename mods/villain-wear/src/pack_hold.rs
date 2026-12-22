@@ -61,6 +61,9 @@ const REQUEST_INDEX_MASK: u16 = 0x3fff;
 
 /// `pack_hold = on|off` (default on until `configure` reads the file).
 pub static ON: AtomicBool = AtomicBool::new(true);
+/// Startup-merged ped-kit file detected (all `MERGED_KIT_PROBES` resident without holds): already-resident items
+/// skip model requests, holds, and load waits, while any missing item still falls back to normal `pack_hold`.
+static MERGED_KIT: AtomicBool = AtomicBool::new(false);
 /// DllMain DETACH: the next tick releases everything.
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 /// The game script (program) the parlor copy's pack is held for (cs_mandy's hold, `preview_copy::mandy_holder`); 0:
@@ -228,10 +231,12 @@ pub fn configure(cfg_text: &str) {
 /// DllMain DETACH (loader lock: a flag only).
 pub fn unload() {
     SHUTDOWN.store(true, Relaxed);
+    MERGED_KIT.store(false, Relaxed);
 }
 
 /// Save-load teardown: release every held model request and clear cached pack/look state immediately.
 pub fn on_save_load(base: usize) {
+    MERGED_KIT.store(false, Relaxed);
     if PARLOR_BY.swap(0, Relaxed) != 0 {
         crate::log("pack_hold parlor: cs_mandy pack let go on save_load");
     }
@@ -317,10 +322,15 @@ pub fn any_loading(items: &[u32]) -> bool {
     if !ON.load(Relaxed) {
         return false;
     }
+    let merged = MERGED_KIT.load(Relaxed);
+    let b = if merged { base() } else { 0 };
     let o = owners();
     let Ok(s) = state().try_lock() else { return false };
     items.iter().any(|item| {
         let Some(owner) = o.get(item) else { return false };
+        if merged && b != 0 && known(b, *item) {
+            return false;
+        }
         !matches!(
             s.table.holds.get(&owner.key).map(|h| h.phase),
             Some(phl::Phase::In { .. } | phl::Phase::Backoff { .. })
@@ -365,8 +375,17 @@ pub fn tick() {
     if b == 0 || !sites_ok(s, b) {
         return;
     }
+    if !MERGED_KIT.load(Relaxed) && phl::detect_merged_kit(&s.table.holds, |item| known(b, item)) {
+        MERGED_KIT.store(true, Relaxed);
+        crate::log("pack_hold: startup-merged ped kits detected; already-resident items skip model holds");
+        // Trigger immediate mask-diffuse & female-fur copy setup since no pack_hold `Resident` event will fire.
+        crate::add_items::patch_direct_diffuse_masks(b);
+        crate::add_items::fur_after_pack(b);
+    }
+    let merged = MERGED_KIT.load(Relaxed);
+    let need_hold = |item: u32| phl::need_item_hold(merged, merged && known(b, item));
     retry_keys(s, b, now);
-    let mut acts = parlor_wants(s, now);
+    let mut acts = parlor_wants(s, b, merged, now);
     let in_cutscene = crate::vise_link::cutscene_playing();
     let o = owners();
     if o.is_empty() {
@@ -409,12 +428,16 @@ pub fn tick() {
         }
         for i in &menu {
             if let Some(ow) = o.get(i) {
-                acts.extend(s.table.want(ow.key, *i, now));
+                if need_hold(*i) {
+                    acts.extend(s.table.want(ow.key, *i, now));
+                }
             }
         }
         for i in visible.iter().filter(|i| !menu.contains(i)) {
             if let Some(ow) = o.get(i) {
-                acts.extend(s.table.want_soft(ow.key, *i, now));
+                if need_hold(*i) {
+                    acts.extend(s.table.want_soft(ow.key, *i, now));
+                }
             }
         }
     }
@@ -423,7 +446,9 @@ pub fn tick() {
     static COVER_KNOWN: AtomicBool = AtomicBool::new(false);
     if crate::probe_logic::PARLOR_TAB.load(Relaxed) {
         for i in PARLOR_COVER {
-            acts.extend(s.table.want(crate::parlor_logic::MANDY_MODEL, i, now));
+            if need_hold(i) {
+                acts.extend(s.table.want(crate::parlor_logic::MANDY_MODEL, i, now));
+            }
         }
         // the bikini just came in: the waiting parlor look is dressed now (a preview re-dress)
         let known = PARLOR_COVER.iter().all(|&i| known(b, i));
@@ -436,7 +461,9 @@ pub fn tick() {
     }
     for i in player_worn(b) {
         if let Some(ow) = o.get(&i) {
-            acts.extend(s.table.want(ow.key, i, now));
+            if need_hold(i) {
+                acts.extend(s.table.want(ow.key, i, now));
+            }
         }
     }
     run(s, b, acts, now);
@@ -484,7 +511,10 @@ pub fn tick() {
 /// The parlor copy's pack (cs_mandy's own, `MANDY_PACK_ITEMS`): wanted while cs_mandy's hold for the parlor copy
 /// stands, so her pack-only pieces stay in the item table from before the copy is made until it is done; then let go
 /// once, from the program that held it (a holder that stopped running: after `PARLOR_OWNER_LOST_MS`, logged).
-fn parlor_wants(s: &mut State, now: u64) -> Vec<Act> {
+fn parlor_wants(s: &mut State, b: usize, merged: bool, now: u64) -> Vec<Act> {
+    if merged && phl::MANDY_PACK_ITEMS.iter().all(|&i| known(b, i)) {
+        return Vec::new();
+    }
     let owner = crate::parlor_logic::MANDY_MODEL;
     let holder = crate::preview_copy::mandy_holder();
     let cur = crate::preview_copy::current().map_or(0, |(p, _)| p);
@@ -521,6 +551,12 @@ fn parlor_wants(s: &mut State, now: u64) -> Vec<Act> {
 pub fn parlor_pack(now: u64) -> phl::ParlorPack {
     if !ON.load(Relaxed) {
         return phl::ParlorPack::Unprotected("pack_hold = off");
+    }
+    if MERGED_KIT.load(Relaxed) {
+        let b = base();
+        if b != 0 && phl::MANDY_PACK_ITEMS.iter().all(|&i| known(b, i)) {
+            return phl::ParlorPack::In;
+        }
     }
     let Ok(s) = state().try_lock() else { return phl::ParlorPack::Loading };
     if s.sites == 2 {

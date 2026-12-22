@@ -406,14 +406,14 @@ pub fn slot_table(buf: usize, n: usize) -> usize {
     buf + (2 * n + 1) * 48
 }
 
-/// Parses `face_sculpt = on|off` (default off).
+/// Parses `face_sculpt = on|off` (default on; explicit off/0/no/false disables).
 pub fn parse_config(text: &str) -> bool {
-    let mut on = false;
+    let mut on = true;
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("");
         if let Some((k, v)) = line.split_once('=') {
             if k.trim().eq_ignore_ascii_case("face_sculpt") {
-                on = matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1" | "yes" | "true");
+                on = !matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "no" | "false");
             }
         }
     }
@@ -677,9 +677,10 @@ mod tests {
 
     #[test]
     fn config_and_shared() {
-        assert!(!parse_config(""));
+        assert!(parse_config(""));
         assert!(parse_config("face_sculpt = on # yes"));
         assert!(!parse_config("face_sculpt = on\nface_sculpt = off"));
+        assert!(parse_config("face_sculpt = off\nface_sculpt = on"));
         // the UI writes only while enabled
         lock().enabled = false;
         assert!(!ui_set(0, 0.05));

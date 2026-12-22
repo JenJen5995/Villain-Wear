@@ -126,7 +126,15 @@ if not exist "%TARGET%\villain-wear-render.txt" (
     copy /y "%~dp0villain-wear-render.txt" "%TARGET%\villain-wear-render.txt" >nul
     echo Created default villain-wear-render.txt.
 ) else (
-    echo Preserved existing villain-wear-render.txt and user saved configs.
+    findstr /i /r "^[ ]*face_sculpt[ ]*=[ ]*off" "%TARGET%\villain-wear-render.txt" >nul 2>&1 && (
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = '%TARGET%\villain-wear-render.txt'; $t = Get-Content -Raw -LiteralPath $p; $u = $t -replace '(?mi)^(\s*face_sculpt\s*=\s*)off\b', '${1}on'; if ($u -ne $t) { Set-Content -NoNewline -LiteralPath $p -Value $u }" >nul 2>&1 && (
+            echo Preserved existing villain-wear-render.txt ^(upgraded face_sculpt = on^).
+        ) || (
+            echo Preserved existing villain-wear-render.txt ^(note: set face_sculpt = on to enable Face editing^).
+        )
+    ) || (
+        echo Preserved existing villain-wear-render.txt and user saved configs.
+    )
 )
 
 echo.

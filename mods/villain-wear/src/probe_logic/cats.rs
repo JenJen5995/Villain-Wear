@@ -76,6 +76,14 @@ pub fn capture_updo_on() -> bool {
     CAPTURE_UPDO.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// True while card capture frames lower-body garments (`legs` / `hips` / `pelvis_close`): strips male upper-body
+/// clothing on both the base shot and each item shot so a shirt never hides Jason's pants, shorts, or underwear.
+pub static CAPTURE_SHIRTLESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn capture_shirtless_on() -> bool {
+    CAPTURE_SHIRTLESS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn parlor_on() -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     PARLOR.load(Relaxed) || PARLOR_TAB.load(Relaxed) || PARLOR_CAPTURE.load(Relaxed)
