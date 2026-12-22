@@ -12,9 +12,10 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThreadId};
 
-/// Small 48-entry readable-region cache (Kerosene 0.14.0 `metaped.cpp` `Regions` pattern) so hot script-thread
-/// walkers read directly behind our VEH fault guard instead of issuing a kernel `ReadProcessMemory` syscall per field.
-const REGION_CAP: usize = 48;
+/// Readable-region cache (Kerosene 0.14.0 `metaped.cpp` `Regions` pattern) so hot script-thread
+/// walkers read directly behind our VEH fault guard instead of issuing kernel `ReadProcessMemory`+`VirtualQuery`
+/// syscalls per field when walking >48 heap allocations.
+const REGION_CAP: usize = 256;
 struct RegionCache {
     entries: [(usize, usize); REGION_CAP],
     len: usize,
@@ -227,11 +228,14 @@ impl Vmas {
 const SNAPSHOT_MAX_AGE_MS: u64 = 1000;
 static SNAPSHOT: Mutex<Option<(Instant, Arc<Vmas>)>> = Mutex::new(None);
 
-/// The shared snapshot, read again when it is older than `max_ms` (the mesh patch right after a dress: the streamed
-/// blocks of a new piece are in no older snapshot, and a 1 s old one held fursuits back; owner 12-17).
+/// The shared snapshot, read again when it is older than `max_ms`.
+/// On Windows `Vmas::of` lazily queries `VirtualQuery` on any uncached address, so newly streamed blocks are
+/// discovered immediately without discarding the whole cache every 100 ms during retry passes (`max_ms == 0`
+/// still forces a fresh cache for tests).
 pub fn vmas_snapshot_within(max_ms: u64) -> Option<Arc<Vmas>> {
+    let effective_ms = if max_ms == 0 { 0 } else { max_ms.max(SNAPSHOT_MAX_AGE_MS) };
     if let Some((at, v)) = SNAPSHOT.lock().ok().and_then(|g| g.clone()) {
-        if Instant::now().duration_since(at).as_millis() < u128::from(max_ms) {
+        if Instant::now().duration_since(at).as_millis() < u128::from(effective_ms) {
             return Some(v);
         }
     }

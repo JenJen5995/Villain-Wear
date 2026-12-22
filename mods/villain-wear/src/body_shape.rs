@@ -447,7 +447,11 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
     let Some(model) = model_of(player) else { return };
     let saved_gen = SAVED_GEN.load(Relaxed);
     let need_check = g.as_ref().is_none_or(|p| {
-        p.ped != player || p.model != model || p.saved_gen != saved_gen || now.saturating_sub(p.last_check_ms) >= 250
+        p.ped != player
+            || p.model != model
+            || p.saved_gen != saved_gen
+            || (now.saturating_sub(p.last_check_ms) >= 1000
+                || p.slots.first().is_none_or(|&(_, sl)| read_dof(p.store, sl).is_none()))
     });
     if need_check {
         let Some(store) = store_of(base, player) else { return };
@@ -575,7 +579,7 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
     // Never calls `write_size` on clones while a cutscene is playing.
     if !p.ov.ctl.is_empty() {
         if now >= p.clones_at {
-            p.clones_at = now + 250;
+            p.clones_at = now + if in_cutscene { 250 } else { 1000 };
             let live_twins: Vec<usize> = crate::preview_copy::peds_of_model(base, p.model)
                 .into_iter()
                 .filter(|&twin| twin >= 0x10000 && twin != player && twin != copy && !crate::preview_copy::is_our_ped(twin))

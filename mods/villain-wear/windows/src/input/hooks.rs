@@ -775,24 +775,33 @@ fn native_cursor() -> Option<(bool, u32, usize)> {
     Some((ci.flags & CURSOR_SHOWING != 0 && !ci.hCursor.is_null(), ci.flags, ci.hCursor as usize))
 }
 
-/// UI thread, every studio frame: a native cursor that is hidden (count below 0 or no shape) is asked back from the
-/// game window's own thread, the one whose cursor count and shape count (ShowCursor / SetCursor are per thread), by a
-/// posted WM_SETCURSOR our window procedure answers. The title's raw input never sends one by itself, so without
-/// this the cursor stayed hidden whenever the launcher or the title had hidden it before or after the studio opened.
-fn keep_native_cursor() {
+/// Next timestamp (ms) we may nudge the game window with WM_SETCURSOR to clear a re-shown native cursor.
+static HIDE_CURSOR_NEXT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// UI thread, every studio frame: while the studio draws its own overlay pointer on Windows, keep the native
+/// OS cursor hidden over the client area so the user never sees two arrows (staxx / 9070xt 12-22).
+fn hide_native_cursor() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, HTCLIENT, WM_MOUSEMOVE, WM_SETCURSOR};
     let hwnd = GUARD_HWND.load(Acquire);
-    let Some((showing, flags, shape)) = native_cursor() else { return };
-    if hwnd == 0 || !CURSOR_NUDGE.due(now_ms(), showing) {
+    if hwnd == 0 {
         return;
     }
+    let Some((showing, flags, shape)) = native_cursor() else { return };
+    if !showing {
+        return;
+    }
+    let now = now_ms();
+    let next = HIDE_CURSOR_NEXT_MS.load(Relaxed);
+    if now < next {
+        return;
+    }
+    HIDE_CURSOR_NEXT_MS.store(now + 250, Relaxed);
     // SAFETY: a plain message with no pointers, to the game window our procedure is subclassed on.
     let posted = unsafe { PostMessageW(hwnd as _, WM_SETCURSOR, hwnd, ((WM_MOUSEMOVE << 16) | HTCLIENT) as isize) } != 0;
     if !CURSOR_SAID.swap(true, Relaxed) {
         crate::log(&format!(
-            "input: native cursor hidden while the studio is open (flags={flags:#x} shape={shape:#x} wm_setcursor_seen={} bumps={}); asking the window thread to show it (posted={posted})",
+            "input: native cursor visible while own pointer is active (flags={flags:#x} shape={shape:#x} wm_setcursor_seen={}); clearing via WM_SETCURSOR (posted={posted})",
             SETCURSOR_SEEN.load(Relaxed),
-            CURSOR_SHOW_BUMPS.load(Relaxed)
         ));
     }
 }
@@ -875,15 +884,6 @@ pub fn report_cursor(pos: Option<(f32, f32)>, canvas: (f32, f32), target: Option
 unsafe extern "system" fn h_show_cursor(show: i32) -> i32 {
     let Some(real) = real!(REAL_SHOWCURSOR, ShowCursorFn) else { return 0 };
     SEEN_SHOWCURSOR.fetch_add(1, Relaxed);
-    if show == 0 {
-        let open = catch_unwind(AssertUnwindSafe(|| {
-            ctx().is_some_and(|(focus, _)| focus.verdict(Call::RawInputMouse, now_ms()) != Verdict::Pass)
-        }))
-        .unwrap_or(false);
-        if open {
-            return 0;
-        }
-    }
     unsafe { real(show) }
 }
 
@@ -943,10 +943,19 @@ pub fn on_open() {
     RIGHT_DRAG.reset();
     CURSOR_ENSURED.store(false, Release);
     CURSOR_NUDGE.reset();
+    HIDE_CURSOR_NEXT_MS.store(0, Relaxed);
     SETCURSOR_SEEN.store(0, Relaxed);
     CURSOR_SAID.store(false, Relaxed);
     CURSOR_REPORTED.store(false, Relaxed);
     CURSOR_REPORT_T0.store(0, Relaxed);
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, HTCLIENT, WM_MOUSEMOVE, WM_SETCURSOR};
+        let hwnd = GUARD_HWND.load(Acquire);
+        if hwnd != 0 {
+            // Hide the native OS cursor immediately over the client area so only our overlay arrow shows.
+            unsafe { PostMessageW(hwnd as _, WM_SETCURSOR, hwnd, ((WM_MOUSEMOVE << 16) | HTCLIENT) as isize) };
+        }
+    }
     if let Some((_, sink)) = ctx() {
         sink.clear();
     }
@@ -972,9 +981,9 @@ pub fn on_close() {
         crate::probe_live::emit_ext("mouse_block", &[("state", "off".into())]);
     }
     RIGHT_DRAG.reset();
-    // the cursor counts the studio raised go back on the window's own thread: its WM_SETCURSOR handler takes them
-    // back once the studio is closed, and the title's raw input may never send it one by itself
-    if CURSOR_SHOW_BUMPS.load(Relaxed) > 0 {
+    ll_mouse_stop();
+    // Let the game window restore its normal cursor shape immediately on close.
+    {
         use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, HTCLIENT, WM_MOUSEMOVE, WM_SETCURSOR};
         let hwnd = GUARD_HWND.load(Acquire);
         if hwnd != 0 {
@@ -1057,30 +1066,18 @@ unsafe extern "system" fn h_window_proc(hwnd: *mut c_void, msg: u32, wp: usize, 
             return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
         }
     } else if msg == 0x0020 && (lp & 0xFFFF) as u32 == 1 {
-        // WM_SETCURSOR over the client area: while the studio is open the system arrow shows (the host hides the
-        // cursor while its mouse look holds it; owner 2026-12-10: the desktop cursor is the pointer)
+        // WM_SETCURSOR over the client area: while the studio is open, Villain Wear always draws its own overlay
+        // pointer on Windows, so clear the OS cursor with SetCursor(NULL) to avoid showing two arrows (never touches
+        // the ShowCursor display counter, and restores cleanly when closed or outside the client area).
         let open = catch_unwind(AssertUnwindSafe(|| {
             ctx().is_some_and(|(focus, _)| focus.verdict(Call::RawInputMouse, now_ms()) != Verdict::Pass)
         }))
         .unwrap_or(false);
         if open {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{LoadCursorW, SetCursor, ShowCursor, IDC_ARROW};
-            // Once per menu open, ensure the Win32 thread cursor display counter is >= 0 so the
-            // cursor is visible even if the host called ShowCursor(FALSE) before the studio opened.
-            // ... and again whenever it is hidden once more (a launcher or the title hiding it after the studio
-            // opened; owner 12-19: the native cursor must show while Villain Wear is open)
+            use windows_sys::Win32::UI::WindowsAndMessaging::SetCursor;
             SETCURSOR_SEEN.fetch_add(1, Relaxed);
-            let hidden_again = native_cursor().is_some_and(|(showing, _, _)| !showing);
-            if !CURSOR_ENSURED.swap(true, std::sync::atomic::Ordering::AcqRel) || hidden_again {
-                let show_fn: ShowCursorFn = real!(REAL_SHOWCURSOR, ShowCursorFn).unwrap_or(ShowCursor);
-                // SAFETY: ShowCursor on the window's own thread (this procedure), the thread whose count it moves.
-                let bumps = cac_input_pure::hostside::raise_cursor_count(|on| unsafe { show_fn(i32::from(on)) });
-                if bumps > 0 {
-                    CURSOR_SHOW_BUMPS.fetch_add(bumps, Relaxed);
-                }
-            }
-            // SAFETY: the system arrow cursor (shared resource) set for this window's thread.
-            unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW)) };
+            // SAFETY: NULL hides the cursor over this client area without altering ShowCursor count.
+            unsafe { SetCursor(std::ptr::null_mut()) };
             return 1;
         } else {
             CURSOR_ENSURED.store(false, Release);
@@ -1498,7 +1495,7 @@ pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer)
     use cac_input_pure::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
     use cac_render::cursor::Button;
     let d = sink.drain();
-    keep_native_cursor();
+    hide_native_cursor();
     // the system cursor's place in the game window when it can be read; summed deltas only as the fallback. While the
     // native cursor stays hidden its place is held (staxx 12-19 with our own pointer: it "barely wiggles"), so the
     // window's raw mouse moves our pointer once any have come in

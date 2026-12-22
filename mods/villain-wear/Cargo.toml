@@ -1,6 +1,6 @@
 [package]
 name = "villain-wear"
-version = "0.2.21"
+version = "0.2.21-beta.1"
 edition.workspace = true
 authors = ["Villain <https://github.com/Villain-GH>"]
 license = "GPL-3.0-or-later"

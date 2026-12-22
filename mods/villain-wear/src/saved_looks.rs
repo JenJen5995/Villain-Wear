@@ -863,6 +863,10 @@ pub fn on_save_load() {
     }
 }
 
+fn allow_startup_quick_outfit(cutscene: bool, playing_other: bool, player_model: u64) -> bool {
+    !cutscene && !playing_other && crate::model_swap::takes_player_catalog(player_model)
+}
+
 /// Script-thread tick: applies the saved `"Set startup"` quick outfit once per session after spawn
 /// settles (so Protagonist Swap finishes first) and flushes any pack-deferred saved look once ready.
 pub fn tick() {
@@ -895,8 +899,12 @@ pub fn tick() {
         dispatch_look(p.lead, p.look.as_ref(), p.items, p.vars, p.own, p.wear_on_player, p.why, waited, p.bump);
     }
 
-    // 2. Auto-apply "Set startup" quick outfit once per session per lead.
-    if crate::vise_link::cutscene_playing() {
+    // 2. Auto-apply "Set startup" quick outfit once per session per lead (never onto a swapped-in NPC model).
+    if !allow_startup_quick_outfit(
+        crate::vise_link::cutscene_playing(),
+        crate::model_swap::playing_other(),
+        crate::coll_dress::PLAYER_MODEL.load(Relaxed),
+    ) {
         return;
     }
     let Some(lead) = crate::add_items::player_body() else { return };
@@ -1167,5 +1175,16 @@ mod tests {
             assert_eq!(hc.leads[cac_body_pure::haircol::LUCIA].kept[0].h, 35);
             (hc.enabled, hc.edit_lead, hc.leads, hc.trial) = saved_state;
         }
+    }
+
+    #[test]
+    fn startup_quick_outfit_never_applies_to_swapped_npcs() {
+        assert!(allow_startup_quick_outfit(false, false, cac_core::LUCIA_KEY));
+        assert!(allow_startup_quick_outfit(false, false, cac_core::JASON_KEY));
+        assert!(!allow_startup_quick_outfit(true, false, cac_core::LUCIA_KEY));
+        assert!(!allow_startup_quick_outfit(false, true, cac_core::LUCIA_KEY));
+        // Young Sugarbaby Casual (F) NPC model must never receive Jason/Lucia's startup outfit.
+        assert!(!allow_startup_quick_outfit(false, false, 0x1048_f469_dbfd_c103));
+        assert!(!allow_startup_quick_outfit(false, true, 0x1048_f469_dbfd_c103));
     }
 }

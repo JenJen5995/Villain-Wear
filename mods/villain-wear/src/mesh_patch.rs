@@ -561,17 +561,35 @@ fn try_block(v: usize, vmas: &mem::Vmas, d: &Data, got: &mut Vec<Cand>) {
 /// other mappings, at any 16-byte alignment (owner 12-12 run 39814: 0 candidates under 111 worn models; an outside read
 /// found the tail's block, hash as indexed, three levels down).
 fn blocks_under(model: usize, d: &Data, vmas: &mem::Vmas) -> Vec<Cand> {
+    blocks_under_budget(model, d, vmas, None).0
+}
+
+/// Budget-bounded variant of `blocks_under`: checks the tick deadline every 32 nodes so one large model
+/// cannot blow past `budget_us` into a 200+ ms script-thread stall on Windows. Returns `(candidates, hit_budget)`.
+fn blocks_under_budget(
+    model: usize,
+    d: &Data,
+    vmas: &mem::Vmas,
+    deadline: Option<(std::time::Instant, u128)>,
+) -> (Vec<Cand>, bool) {
     let mut got = Vec::new();
     if alloc_range(model, vmas).is_none() {
-        return got;
+        return (got, false);
     }
     let ptr = |v: u64| v >= 0x1_0000 && v < 0x7FFF_FFFF_0000 && v & 7 == 0 && vmas.of(v as usize).is_some_and(|m| m.2);
     let mut seen: HashSet<u64> = HashSet::from([model as u64]);
     let mut level = vec![model as u64];
+    let mut nodes_checked = 0u32;
     for _ in 0..3 {
         let mut next = Vec::new();
         let mut buf = [0u64; NODE / 8];
         for &at in &level {
+            if let Some((start, budget_us)) = deadline {
+                if (nodes_checked & 31) == 0 && start.elapsed().as_micros() >= budget_us {
+                    return (got, true);
+                }
+            }
+            nodes_checked = nodes_checked.wrapping_add(1);
             let n = node(at as usize, &mut buf);
             for &p in buf.iter().take(n) {
                 if seen.len() >= MAX_SEEN || !ptr(p) || !seen.insert(p) {
@@ -583,7 +601,7 @@ fn blocks_under(model: usize, d: &Data, vmas: &mem::Vmas) -> Vec<Cand> {
         }
         level = next;
     }
-    got
+    (got, false)
 }
 
 /// A hair handle to its instance (Modmee hc_inst; findings/DY-hair-colour.md).
@@ -970,9 +988,9 @@ pub fn tick() {
     phases.mark("worn_lists");
     let chest = crate::body_shape::chest_morph();
     let chest_sig = chest.sig();
-    sig ^= chest_sig.wrapping_mul(0x94d0_49bb_1331_11eb);
-    // a pass when the worn lists, rigs, or chest sliders changed, else a periodic check that our blocks still hold our bytes
-    // a few more passes after a change: blocks still streaming in on the first pass are patched on a later one
+    let chest_changed = chest_sig != st.last_chest_sig;
+    // Keep `chest_sig` decoupled from `sig` so body-slider drags NEVER wipe `st.walked` or trigger a
+    // full `walk_models` rescan; they only re-morph live fursuit blocks in place.
     const HOLDS_CHECK_MS: u64 = 1000;
     let checked_holds = sig != st.sig || st.retry > 0 || now >= st.holds_next;
     if checked_holds {
@@ -1004,6 +1022,50 @@ pub fn tick() {
         }
     }
     if !due && !polled {
+        if chest_changed {
+            st.last_chest_sig = chest_sig;
+            let has_morph_target = st
+                .ours
+                .iter()
+                .any(|o| o.held && (ml::is_fursuit_body_row(&d.rows[o.row]) || ml::is_fursuit_tail_row(&d.rows[o.row])));
+            if has_morph_target {
+                if let Some(vmas) = mem::vmas_snapshot() {
+                    for o in st.ours.iter_mut() {
+                        if !o.held {
+                            continue;
+                        }
+                        let row = &d.rows[o.row];
+                        if !(ml::is_fursuit_body_row(row) || ml::is_fursuit_tail_row(row)) {
+                            continue;
+                        }
+                        let new_bytes = d.load_payload(o.row).and_then(|lp| {
+                            let pl = &lp.payload;
+                            if ml::is_fursuit_tail_row(row) {
+                                let sh = ml::tail_shift(chest);
+                                match row.kind {
+                                    Kind::Vb if o.at == o.block + 0x60 => ml::tail_vb_payload(pl, row.n, sh),
+                                    Kind::Strand => Some(ml::shift_strand_payload(pl, row.n, sh)),
+                                    _ => None,
+                                }
+                            } else {
+                                let cat = ml::is_cat_fursuit_row(row);
+                                match row.kind {
+                                    Kind::Vb if o.at == o.block + 0x60 => ml::morph_vb_payload_for(pl, row.n, chest, cat),
+                                    Kind::Strand => Some(ml::morph_strand_payload_for(pl, row.n, chest, cat)),
+                                    _ => None,
+                                }
+                            }
+                        });
+                        if let Some(nb) = new_bytes {
+                            if nb.len() == o.put.len() && nb != o.put && write_in(&vmas, o.at, &nb) {
+                                let _ = crate::vb_refresh::refresh(o.block, (o.at - o.block) + nb.len());
+                                o.put = nb;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         return;
     }
     if !checked_holds {
@@ -1014,7 +1076,9 @@ pub fn tick() {
     }
     let first_pass = sig != st.sig;
     if first_pass {
-        st.walked.clear();
+        // Retain walked cache for models still worn so swapping one mask/garment only walks newly added models
+        // instead of re-walking 30-129 unchanged models for 200+ ms.
+        st.walked.retain(|(cm, _)| worn.iter().any(|(_, ms, _)| ms.contains(cm)));
         // plan F6: a rig refusal holds until the peds or their bodies change, not for every re-dress
         if rsig != st.rig_sig {
             st.rig_refused.clear();
@@ -1022,7 +1086,6 @@ pub fn tick() {
         }
         st.no_match_blocks.clear();
         st.refused_blocks.clear();
-        st.region_cache.clear();
         st.shared_left = 0;
     }
     if polled {
@@ -1057,7 +1120,16 @@ pub fn tick() {
                     budget_hit = true;
                     break 'walk_models;
                 }
-                let cands = blocks_under(m, d, &vmas);
+                let (cands, partial) = blocks_under_budget(m, d, &vmas, Some((tick_start, budget_us)));
+                if partial {
+                    for c in cands {
+                        if found_at.insert(c.at) {
+                            found.push((c, m));
+                        }
+                    }
+                    budget_hit = true;
+                    break 'walk_models;
+                }
                 let cache = !cands.is_empty() || st.region_cache.get_or_resolve(m, |a| alloc_range(a, &vmas)).is_some();
                 if cache {
                     for c in &cands {
@@ -1100,7 +1172,6 @@ pub fn tick() {
     live.extend(strand_found_at.iter().copied());
     // blocks that came off: originals back where ours are still there; a block we no longer hold is forgotten.
     // if chest sliders changed, re-morph live fursuit body blocks in place from their base payloads.
-    let chest_changed = chest_sig != st.last_chest_sig;
     st.last_chest_sig = chest_sig;
     let mut keep = Vec::new();
     for mut o in st.ours.drain(..) {
@@ -1597,5 +1668,28 @@ mod slow_pass_tests {
         assert_eq!(slow_pass_line(SLOW_PASS_US - 1, &[("walk_models", 49_000)]), None);
         let l = slow_pass_line(2_097_000, &[("twins", 200), ("walk_models", 1_900_000), ("maps", 1_000)]).unwrap();
         assert_eq!(l, "mesh_patch: slow pass 2097 ms: walk_models 1900 ms maps 1 ms");
+    }
+
+    #[test]
+    fn blocks_under_budget_stops_when_deadline_is_exhausted() {
+        let model_buf = vec![0u64; 16];
+        let vmas = mem::vmas_snapshot_within(0).expect("vmas");
+        let empty = Data {
+            dirs: [None, None],
+            row_dir: Vec::new(),
+            rows: Vec::new(),
+            lookup: ml::Lookup::new(&[]),
+            payloads: Mutex::new(HashMap::new()),
+            mix: HashMap::new(),
+            item_mix: HashMap::new(),
+        };
+        let (cands, partial) = blocks_under_budget(
+            model_buf.as_ptr() as usize,
+            &empty,
+            &vmas,
+            Some((std::time::Instant::now(), 0)),
+        );
+        assert!(cands.is_empty());
+        assert!(partial, "0 us budget must cut the model walk short");
     }
 }

@@ -276,13 +276,17 @@ fn plan(st: &mut State, name: u64) -> Desired {
         return Desired::Wait;
     }
     let Some(dir) = crate::beside("villain_wear_tex") else { return Desired::Stock };
-    built.insert(key, Built::Pending);
-    drop(built);
     let pools = st.pools.get_or_insert_with(|| {
         let p = find_texture_pools();
         crate::log(&format!("tex_native: found {} texture pool files", p.len()));
         Arc::new(p)
     });
+    if pools.is_empty() {
+        built.insert(key, Built::Failed("no texture pool files".into()));
+        return Desired::Stock;
+    }
+    built.insert(key, Built::Pending);
+    drop(built);
     let job = Job {
         name,
         key,
@@ -401,11 +405,16 @@ pub fn tick() {
         return;
     }
     names.sort_unstable();
+    let desired: Vec<Desired> = names.iter().map(|&n| plan(&mut st, n)).collect();
+    // Skip engine texture lookups and ped material scans completely when no variant is live and no build is ready
+    // to apply (prevents 20-31 ms script-thread stalls every 200 ms after close when pool files are absent/failed).
+    if st.variants.is_empty() && !desired.iter().any(|d| matches!(d, Desired::Key(_))) {
+        return;
+    }
     let stock: Vec<usize> = names.iter().map(|&n| read_tex_state(base, n).entry).collect();
     if FAULT.load(Acquire) {
         return;
     }
-    let desired: Vec<Desired> = names.iter().map(|&n| plan(&mut st, n)).collect();
 
     // scan slots: the stock entries, then the entries of the live variants
     let keys: Vec<u64> = st.variants.keys().copied().collect();

@@ -65,6 +65,7 @@ struct Lease {
 /// Wait before a new unmounted eye colour builds and mounts a `.ttpf` pool, matching `tex_native::DEBOUNCE` so
 /// dragging the eye colour wheel does not exhaust the shared 16-slot `native_engine::MAX_MOUNTS` pool.
 const DEBOUNCE: Duration = Duration::from_millis(350);
+const RETRY_BACKOFF: Duration = Duration::from_secs(2);
 const TICK_EVERY: u64 = 200;
 
 static NEXT_TICK_MS: AtomicU64 = AtomicU64::new(0);
@@ -83,6 +84,9 @@ struct NativeState {
     want_player_since: Option<Instant>,
     copy_lease: Lease,
     player_lease: Lease,
+    /// Per-actor backoff `(ped, model, rgb, retry_after)` after scan/isolation/build failure so unsupported
+    /// NPCs or missing pools never rescan all materials and the ped pool every 200 ms.
+    backoff: [Option<(usize, u64, [u8; 3], Instant)>; 2],
 }
 
 static STATE: std::sync::LazyLock<Mutex<NativeState>> = std::sync::LazyLock::new(|| Mutex::new(NativeState::default()));
@@ -399,13 +403,23 @@ fn step_actor(st: &mut NativeState, base: usize, ped: usize, want: Option<(u64, 
     }
 
     // New colour / actor requested
+    let actor_idx = usize::from(is_copy);
+    if let Some((bp, bm, br, until)) = st.backoff[actor_idx] {
+        if bp == ped && bm == model && br == rgb && Instant::now() < until {
+            return;
+        }
+    }
     let since = if is_copy { st.want_copy_since } else { st.want_player_since };
     let (_, probe_stock_map, _) = match scan_ped_eye(base, ped, lease.entry, lease.stock_entry) {
         Ok(v) => v,
-        Err(why) => return refuse(is_copy, model, rgb, &why),
+        Err(why) => {
+            st.backoff[actor_idx] = Some((ped, model, rgb, Instant::now() + RETRY_BACKOFF));
+            return refuse(is_copy, model, rgb, &why);
+        }
     };
     let key = iris_bc7::key_for_model(model, probe_stock_map, rgb);
     if st.failed_keys.contains(&key) {
+        st.backoff[actor_idx] = Some((ped, model, rgb, Instant::now() + RETRY_BACKOFF));
         return;
     }
     let mounted = engine_find(base, key).unwrap_or(0) != 0;
@@ -430,11 +444,16 @@ fn step_actor(st: &mut NativeState, base: usize, ped: usize, want: Option<(u64, 
     reset_lease(base, lease);
     let (eye, stock_map, stock_entry) = match scan_ped_eye(base, ped, 0, 0) {
         Ok(v) => v,
-        Err(why) => return refuse(is_copy, model, rgb, &why),
+        Err(why) => {
+            st.backoff[actor_idx] = Some((ped, model, rgb, Instant::now() + RETRY_BACKOFF));
+            return refuse(is_copy, model, rgb, &why);
+        }
     };
     if let Err(why) = independence(base, &eye) {
+        st.backoff[actor_idx] = Some((ped, model, rgb, Instant::now() + RETRY_BACKOFF));
         return refuse(is_copy, model, rgb, &why);
     }
+    st.backoff[actor_idx] = None;
     let file = match ensure_pool_file(st, stock_map, rgb, key, mounted) {
         Ok(p) => p,
         Err(why) => {

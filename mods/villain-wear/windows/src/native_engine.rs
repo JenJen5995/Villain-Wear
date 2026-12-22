@@ -465,20 +465,38 @@ pub(crate) struct RawPool {
     pub(crate) mask: u32,
 }
 
+/// Parses the verified 1.0.2.1 `PoolHeader` bytes (`+0x00 storage, +0x08 stride, +0x0c capacity, +0x28 slots, +0x30 mask`),
+/// matching `probe_logic::ped_pool::pool_header` and `preview_copy::scan_pool_at`.
+pub(crate) fn parse_ped_pool(raw: &[u8; 0x38]) -> Option<RawPool> {
+    let q = |o: usize| u64::from_le_bytes(raw[o..o + 8].try_into().unwrap()) as usize;
+    let d = |o: usize| u32::from_le_bytes(raw[o..o + 4].try_into().unwrap());
+    let storage = q(0x00);
+    let stride = d(0x08);
+    let capacity = d(0x0c);
+    let slots = q(0x28);
+    let mask = d(0x30);
+    if !(0x1_0000..0x7fff_ffff_f000).contains(&storage)
+        || !(0x1_0000..0x7fff_ffff_f000).contains(&slots)
+        || !(0x40..=0x4000).contains(&stride)
+        || capacity == 0
+        || capacity > 16384
+        || mask == 0
+    {
+        return None;
+    }
+    Some(RawPool { storage, slots, capacity, stride, mask })
+}
+
 pub(crate) fn read_ped_pool(base: usize) -> Option<RawPool> {
     let p = ptr(base + PED_POOL_PTR);
     if p == 0 {
         return None;
     }
-    let storage = ptr(p);
-    let slots = ptr(p + 8);
-    let capacity = mem::u32(p + 16)?;
-    let stride = mem::u32(p + 20)?;
-    let mask = mem::u32(p + 24)?;
-    if storage == 0 || slots == 0 || !(0x40..=0x4000).contains(&stride) || capacity > 16384 || mask == 0 {
+    let mut raw = [0u8; 0x38];
+    if !mem::bytes(p, &mut raw) {
         return None;
     }
-    Some(RawPool { storage, slots, capacity, stride, mask })
+    parse_ped_pool(&raw)
 }
 
 pub(crate) fn game_roots() -> Vec<PathBuf> {
@@ -693,4 +711,25 @@ pub(crate) fn find_texture_pools() -> Vec<PathBuf> {
         }
     }
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_ped_pool_reads_1021_pool_header_offsets() {
+        let mut raw = [0u8; 0x38];
+        raw[0x00..0x08].copy_from_slice(&0x0000_000e_6240_0000u64.to_le_bytes());
+        raw[0x08..0x0c].copy_from_slice(&0x1800u32.to_le_bytes());
+        raw[0x0c..0x10].copy_from_slice(&256u32.to_le_bytes());
+        raw[0x28..0x30].copy_from_slice(&0x0000_000e_6200_0000u64.to_le_bytes());
+        raw[0x30..0x34].copy_from_slice(&0x80u32.to_le_bytes());
+        let p = parse_ped_pool(&raw).expect("valid 1.0.2.1 PoolHeader");
+        assert_eq!(p.storage, 0x0000_000e_6240_0000);
+        assert_eq!(p.stride, 0x1800);
+        assert_eq!(p.capacity, 256);
+        assert_eq!(p.slots, 0x0000_000e_6200_0000);
+        assert_eq!(p.mask, 0x80);
+    }
 }

@@ -119,33 +119,35 @@ pub fn tick_script() {
 /// previews edits on the preview copy ped, and commits pending `wear_save()` changes.
 pub fn tick(copy_h: Option<(u64, u64)>, player_h: Option<(u64, u64)>) {
     // 1. Apply any confirmed Wear commit first (even if menu just closed), deferring while loading/fading/in a cutscene.
-    let base = crate::preview_copy::base();
-    let defer_commit = base == 0 || crate::body_shape::blocked(base) || crate::vise_link::cutscene_playing();
-    if !defer_commit && COMMIT_PENDING.swap(false, AcqRel) {
-        if let Some((lead, vals, tries, changed)) = COMMIT_VALS.lock().ok().and_then(|mut g| g.take()) {
-            if let Some(cid) = char_id(lead) {
-                for (i, ctl) in fit::CTLS.iter().enumerate() {
-                    if changed[i] {
-                        set_char_attr(cid, ctl.attr, vals[i]);
+    if COMMIT_PENDING.load(Acquire) {
+        let base = crate::preview_copy::base();
+        let defer_commit = base == 0 || crate::body_shape::blocked(base) || crate::vise_link::cutscene_playing();
+        if !defer_commit && COMMIT_PENDING.swap(false, AcqRel) {
+            if let Some((lead, vals, tries, changed)) = COMMIT_VALS.lock().ok().and_then(|mut g| g.take()) {
+                if let Some(cid) = char_id(lead) {
+                    for (i, ctl) in fit::CTLS.iter().enumerate() {
+                        if changed[i] {
+                            set_char_attr(cid, ctl.attr, vals[i]);
+                        }
                     }
-                }
-                // Also write to the live player ped if playing this lead (ped reads character attrs only on build).
-                let player_model = crate::coll_dress::PLAYER_MODEL.load(Relaxed);
-                if lead_of_model(player_model) == Some(lead) {
-                    if let Some(ph) = player_h {
-                        for (i, ctl) in fit::CTLS.iter().enumerate() {
-                            if changed[i] {
-                                set_ped_attr(ph, ctl.attr, vals[i]);
+                    // Also write to the live player ped if playing this lead (ped reads character attrs only on build).
+                    let player_model = crate::coll_dress::PLAYER_MODEL.load(Relaxed);
+                    if lead_of_model(player_model) == Some(lead) {
+                        if let Some(ph) = player_h {
+                            for (i, ctl) in fit::CTLS.iter().enumerate() {
+                                if changed[i] {
+                                    set_ped_attr(ph, ctl.attr, vals[i]);
+                                }
                             }
                         }
                     }
-                }
-                crate::log(&format!("fitness: saved lead={lead} weight={} muscle={}", vals[0], vals[1]));
-            } else if tries < 10 {
-                // Transient VISE refusal: keep pending so next tick retries.
-                if let Ok(mut c) = COMMIT_VALS.lock() {
-                    *c = Some((lead, vals, tries + 1, changed));
-                    COMMIT_PENDING.store(true, Release);
+                    crate::log(&format!("fitness: saved lead={lead} weight={} muscle={}", vals[0], vals[1]));
+                } else if tries < 10 {
+                    // Transient VISE refusal: keep pending so next tick retries.
+                    if let Ok(mut c) = COMMIT_VALS.lock() {
+                        *c = Some((lead, vals, tries + 1, changed));
+                        COMMIT_PENDING.store(true, Release);
+                    }
                 }
             }
         }

@@ -536,9 +536,22 @@ fn scene_frame(p: &mut Probe) -> bool {
     // the player
     let pr = read_player(&ProcMem, base);
     sc.player_ped = pr.ped;
-    // any played model, not only the two leads: its body marker says male or female (a swapped-in man kept Lucia's
-    // body here, and with it bras, female twin shoes and hands, and female hair fits)
-    if let Some(b) = pr.model_key.map(body_of_model).filter(|b| *b != 0).or_else(|| pr.mtype.map(body_of_mtype)) {
+    // any played model, not only the two leads: consult known catalog body before mtype fallback so female NPCs
+    // without a lead marker piece (e.g. sugarbaby casual) are not misclassified as Male.
+    if let Some(b) = pr
+        .model_key
+        .map(body_of_model)
+        .filter(|b| *b != 0)
+        .or_else(|| {
+            pr.model_key.and_then(crate::overlay::body_of_key).map(|g| match g {
+                cac_core::Gender::Male => 1,
+                cac_core::Gender::Female => 2,
+                cac_core::Gender::Any => 0,
+            })
+        })
+        .filter(|b| *b != 0)
+        .or_else(|| pr.mtype.map(body_of_mtype))
+    {
         PLAYER_BODY.store(b, Relaxed);
     }
     let ppos = (pr.ped != 0).then(|| pos_of(pr.ped)).flatten();
