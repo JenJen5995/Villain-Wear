@@ -359,6 +359,99 @@ pub fn unlockable(not_owned: &[u32], safe: impl Fn(u32) -> bool) -> Vec<u32> {
     v
 }
 
+/// File beside the DLL that persists each lead's chosen hairstyle across game restarts (barber/hair items are not
+/// stored under `WARDROBE_ITEM`, so a restart reverts to the save's hair unless re-applied at load).
+pub const HAIRSTYLE_FILE: &str = "villain-wear-hairstyle.txt";
+
+/// Parses `villain-wear-hairstyle.txt`: `<model_hex> <item_hex> <var_hex>` per line (at most 8 entries).
+pub fn parse_hairstyles(text: &str) -> Vec<(u64, u32, u32)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut it = line.split_whitespace();
+        let (Some(m), Some(i), Some(v)) = (it.next(), it.next(), it.next()) else { continue };
+        let (Ok(model), Ok(item), Ok(var)) = (
+            u64::from_str_radix(m.trim_start_matches("0x"), 16),
+            u32::from_str_radix(i.trim_start_matches("0x"), 16),
+            u32::from_str_radix(v.trim_start_matches("0x"), 16),
+        ) else {
+            continue;
+        };
+        if model != 0 && item != 0 && !out.iter().any(|&(k, _, _)| k == model) && out.len() < 8 {
+            out.push((model, item, var));
+        }
+    }
+    out
+}
+
+/// Encodes per-lead persisted hairstyles for `villain-wear-hairstyle.txt`.
+pub fn encode_hairstyles(entries: &[(u64, u32, u32)]) -> String {
+    let mut out = String::from("# Villain Wear: persisted hairstyle per lead (re-applied at load)\n");
+    for &(model, item, var) in entries {
+        out.push_str(&format!("{model:016x} {item:08x} {var:08x}\n"));
+    }
+    out
+}
+
+/// Updates or removes `model`'s saved hairstyle entry; returns true if `entries` changed.
+pub fn set_hairstyle_entry(entries: &mut Vec<(u64, u32, u32)>, model: u64, pick: Option<(u32, u32)>) -> bool {
+    if model == 0 {
+        return false;
+    }
+    match pick {
+        Some((item, var)) if item != 0 => {
+            if let Some(e) = entries.iter_mut().find(|(m, _, _)| *m == model) {
+                if e.1 == item && e.2 == var {
+                    return false;
+                }
+                e.1 = item;
+                e.2 = var;
+                true
+            } else {
+                if entries.len() < 8 {
+                    entries.push((model, item, var));
+                }
+                true
+            }
+        }
+        _ => {
+            let before = entries.len();
+            entries.retain(|(m, _, _)| *m != model);
+            entries.len() != before
+        }
+    }
+}
+
+/// Replaces any existing hairstyle in `worn` with `hair_item`, keeping every other piece intact.
+pub fn replace_hairstyle(worn: &[u32], hair_item: u32, is_hair: impl Fn(u32) -> bool) -> Vec<u32> {
+    let mut v: Vec<u32> = worn.iter().copied().filter(|&i| i != 0 && !is_hair(i)).collect();
+    if hair_item != 0 {
+        v.push(hair_item);
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// True when the player's persisted Villain Wear hairstyle (`saved`) was previously confirmed worn (`observed == saved`)
+/// and the live ped now wears a different hairstyle (`cur == Some(other)`), meaning an in-game method (e.g. barber shop)
+/// changed it and Villain Wear must clear its persisted override instead of overwriting it on restart.
+pub fn hair_changed_in_game(saved: u32, observed: &mut u32, cur: Option<u32>) -> bool {
+    let Some(cur) = cur.filter(|&c| c != 0) else { return false };
+    if cur == saved {
+        *observed = saved;
+        return false;
+    }
+    if *observed == saved {
+        *observed = cur;
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,5 +678,27 @@ mod tests {
         ] {
             assert!(!live_eye_dress_due(&s), "{s:?}");
         }
+    }
+
+    #[test]
+    fn hairstyle_persistence_round_trips_and_replaces_only_hair() {
+        let mut entries = Vec::new();
+        assert!(set_hairstyle_entry(&mut entries, 0x6b13_b6b4_3f95_9856, Some((0x935c_3e48, 0x44e2_1c90))));
+        assert!(!set_hairstyle_entry(&mut entries, 0x6b13_b6b4_3f95_9856, Some((0x935c_3e48, 0x44e2_1c90))));
+        let text = encode_hairstyles(&entries);
+        assert_eq!(parse_hairstyles(&text), entries);
+        assert!(set_hairstyle_entry(&mut entries, 0x6b13_b6b4_3f95_9856, None));
+        assert!(entries.is_empty());
+
+        let worn = [10, 20, 30, 40];
+        assert_eq!(replace_hairstyle(&worn, 99, |i| i == 20), vec![10, 30, 40, 99]);
+
+        let mut obs = 0;
+        assert!(!hair_changed_in_game(99, &mut obs, Some(20)), "not yet confirmed on ped");
+        assert!(!hair_changed_in_game(99, &mut obs, Some(99)), "confirmed worn");
+        assert_eq!(obs, 99);
+        assert!(!hair_changed_in_game(99, &mut obs, None), "missing read does not clear");
+        assert!(hair_changed_in_game(99, &mut obs, Some(77)), "barber changed hair -> clear saved override");
+        assert_eq!(obs, 77);
     }
 }

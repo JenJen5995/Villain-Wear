@@ -122,7 +122,17 @@ static BASE_FOR: AtomicUsize = AtomicUsize::new(0);
 static RESTORE: AtomicBool = AtomicBool::new(false);
 /// The model the menu-less eye dress was last started for (0: none since the last load); see `live_eye_tick`.
 static LIVE_EYE_DONE: AtomicU64 = AtomicU64::new(0);
-/// The job being started is the menu-less eye dress: the live player's own worn list is its base look.
+/// The model the startup persisted-hairstyle dress was last started for (0: none since the last load).
+static LIVE_HAIR_DONE: AtomicU64 = AtomicU64::new(0);
+/// Last hairstyle confirmed worn on the live player (used to detect in-game barber changes and clear persisted hair).
+static LAST_OBSERVED_HAIR: AtomicU32 = AtomicU32::new(0);
+/// Next timestamp (ms) to poll the live player's hairstyle for in-game barber changes.
+static LIVE_HAIR_WATCH_NEXT_MS: AtomicU64 = AtomicU64::new(0);
+/// Persisted `(hair_item, hair_var)` queued by `live_hair_tick` for the next `live_worn` dress.
+static LIVE_HAIR_SWAP: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+/// Cached `villain-wear-hairstyle.txt` entries: `(lead_model, hair_item, hair_var)`.
+static SAVED_HAIRSTYLES: Mutex<Option<Vec<(u64, u32, u32)>>> = Mutex::new(None);
+/// The job being started is the menu-less eye/hair/live-only dress: the live player's own worn list is its base look.
 static LIVE_EYE_START: AtomicBool = AtomicBool::new(false);
 /// The pieces the last Wear put on the live ped only (the wardrobe did not keep them): garments, twins, eye colour.
 /// A save-load drops them, so they are put back once when the load ends (`live_only_tick`; ExtendedShops idea).
@@ -513,6 +523,116 @@ pub fn save_look_reads() -> u32 {
     SAVE_LOOK_READS.load(Acquire)
 }
 
+/// Whether `item` is a primary hairstyle (catalog `"Hairstyles"` or metaped category `0x864B_03AE`, excluding beards).
+fn is_hairstyle_item(item: u32) -> bool {
+    crate::catalog().and_then(|c| c.get(item)).is_some_and(|it| it.category == "Hairstyles")
+        || item_cat(item) == Some(0x864B_03AE)
+}
+
+fn is_story_lead_model(model: u64) -> bool {
+    model == cac_core::LUCIA_KEY || model == cac_core::JASON_KEY
+}
+
+fn saved_hairstyle_for(model: u64) -> Option<(u32, u32)> {
+    if !is_story_lead_model(model) {
+        return None;
+    }
+    let mut g = SAVED_HAIRSTYLES.lock().ok()?;
+    let list = g.get_or_insert_with(|| {
+        crate::read_beside(wl::HAIRSTYLE_FILE, 16 * 1024)
+            .and_then(Result::ok)
+            .map(|t| wl::parse_hairstyles(&t))
+            .unwrap_or_default()
+    });
+    list.iter().find(|&&(m, _, _)| m == model).map(|&(_, i, v)| (i, v))
+}
+
+fn save_hairstyle_for(model: u64, pick: Option<(u32, u32)>) {
+    if !is_story_lead_model(model) {
+        return;
+    }
+    let Ok(mut g) = SAVED_HAIRSTYLES.lock() else { return };
+    let list = g.get_or_insert_with(|| {
+        crate::read_beside(wl::HAIRSTYLE_FILE, 16 * 1024)
+            .and_then(Result::ok)
+            .map(|t| wl::parse_hairstyles(&t))
+            .unwrap_or_default()
+    });
+    if wl::set_hairstyle_entry(list, model, pick) {
+        let text = wl::encode_hairstyles(list);
+        let _ = crate::write_beside_atomic(wl::HAIRSTYLE_FILE, &text);
+        emit(
+            "player_wear_hairstyle_saved",
+            &[
+                ("model", pl::hex64(model)),
+                ("item", pick.map_or("cleared".into(), |(i, _)| pl::hex32(i))),
+            ],
+        );
+    }
+}
+
+/// Script thread, every tick: re-applies the lead's persisted hairstyle once after game startup or save-load
+/// (barber/hair items are not stored under `WARDROBE_ITEM`, so restarts otherwise revert to the save's hair),
+/// and watches for in-game hairstyle changes (e.g. barber shop) so Villain Wear clears its persisted override
+/// and never overwrites an in-game haircut on the next restart.
+fn live_hair_tick() {
+    let model = crate::coll_dress::PLAYER_MODEL.load(Relaxed);
+    if !is_story_lead_model(model)
+        || REQUEST.load(Relaxed)
+        || busy()
+        || crate::preview_copy::WANT.load(Relaxed)
+        || crate::model_swap::playing_other()
+    {
+        return;
+    }
+    let Some((hair_item, hair_var)) = saved_hairstyle_for(model) else {
+        LIVE_HAIR_DONE.store(model, Relaxed);
+        return;
+    };
+    if LIVE_HAIR_DONE.load(Relaxed) == model {
+        let now = crate::preview_copy::now_ms();
+        if now < LIVE_HAIR_WATCH_NEXT_MS.load(Relaxed) {
+            return;
+        }
+        LIVE_HAIR_WATCH_NEXT_MS.store(now + 2_000, Relaxed);
+        let Some(me) = player() else { return };
+        if blocked(me).is_some() {
+            return;
+        }
+        let cur_hair = live_worn_items().and_then(|w| w.into_iter().find(|&i| is_hairstyle_item(i)));
+        let mut obs = LAST_OBSERVED_HAIR.load(Relaxed);
+        let changed = wl::hair_changed_in_game(hair_item, &mut obs, cur_hair);
+        LAST_OBSERVED_HAIR.store(obs, Relaxed);
+        if changed {
+            save_hairstyle_for(model, None);
+            emit("player_wear_hairstyle_cleared_ingame", &[("model", pl::hex64(model)), ("new_item", pl::hex32(obs))]);
+        }
+        return;
+    }
+    let Some(me) = player() else { return };
+    if blocked(me).is_some() {
+        return;
+    }
+    let Some(worn) = live_worn_items() else { return };
+    if worn.contains(&hair_item) {
+        LIVE_HAIR_DONE.store(model, Relaxed);
+        LAST_OBSERVED_HAIR.store(hair_item, Relaxed);
+        return;
+    }
+    LIVE_HAIR_DONE.store(model, Relaxed);
+    if let Ok(mut slot) = LIVE_HAIR_SWAP.lock() {
+        *slot = Some((hair_item, hair_var));
+    }
+    LIVE_EYE_START.store(true, Release);
+    RESTORE.store(false, Release);
+    STRICT.store(false, Release);
+    REQUEST.store(true, Release);
+    emit(
+        "player_wear_requested",
+        &[("why", "hairstyle_at_load".into()), ("model", pl::hex64(model)), ("item", pl::hex32(hair_item))],
+    );
+}
+
 /// Full reset, worn: the pieces the last Wear could only put on live are not put back at the next load.
 pub fn forget_live_only() {
     if let Ok(mut l) = LAST_LIVE_ONLY.lock() {
@@ -522,11 +642,15 @@ pub fn forget_live_only() {
         l.clear();
     }
     LIVE_ONLY_DUE.store(false, Release);
+    let model = crate::coll_dress::PLAYER_MODEL.load(Relaxed);
+    save_hairstyle_for(model, None);
 }
 
 /// A save-load began (script_host): the save's look is read again once it ends.
 pub fn on_save_load() {
     SAVE_LOOK_DUE.store(true, Release);
+    LIVE_HAIR_DONE.store(0, Relaxed);
+    LAST_OBSERVED_HAIR.store(0, Relaxed);
 }
 
 /// The look the loaded save gave the played character (Full reset). Waits for the lock (held only for a swap): a
@@ -639,6 +763,8 @@ struct Job {
     undo_refused: Option<usize>,
     /// The look as planned (before `covered` adds underwear): planned again after the unlock.
     plan_look: Vec<u32>,
+    /// Hairstyle worn by the live player right before this Wear started (so changing only clothes never locks hair).
+    before_hair: Option<u32>,
     /// Stock pieces not owned yet that go into the wardrobe before the equips (`wl::unlockable`).
     unlock: Vec<u32>,
     /// Where they go: the wardrobe's GUID and how the save files its clothes.
@@ -852,7 +978,20 @@ fn base_look(restore: bool) -> Option<(Vec<u32>, &'static str)> {
     }
     if LIVE_EYE_START.load(Acquire) {
         let add = LIVE_ONLY_ADD.lock().map(|mut a| std::mem::take(&mut *a)).unwrap_or_default();
-        return live_worn_items().map(|w| (wl::with_live_only(&w, &add), "live_worn"));
+        let hair = LIVE_HAIR_SWAP.lock().ok().and_then(|mut h| h.take());
+        return live_worn_items().map(|w| {
+            let base = match hair {
+                Some((hair_item, hair_var)) => {
+                    // Put the hairstyle variant into LIVE_HAIR_SWAP so `start()` includes it in `base_vars`.
+                    if let Ok(mut slot) = LIVE_HAIR_SWAP.lock() {
+                        *slot = Some((hair_item, hair_var));
+                    }
+                    wl::replace_hairstyle(&w, hair_item, is_hairstyle_item)
+                }
+                None => w,
+            };
+            (wl::with_live_only(&base, &add), "live_worn")
+        });
     }
     if restore {
         let key = KEY.load(Relaxed);
@@ -1016,11 +1155,21 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
         }
     }
     let wardrobe = if inv == -1 { Err("this ped has no inventory (model change?)") } else { load_wardrobe_spot(inv, male) };
-    let base_vars = if source == "start_outfit" { Vec::new() } else { BASE_VARS.lock().map(|v| v.clone()).unwrap_or_default() };
+    let mut base_vars = if source == "start_outfit" { Vec::new() } else { BASE_VARS.lock().map(|v| v.clone()).unwrap_or_default() };
+    if source == "live_worn" {
+        if let Some((hair_item, hair_var)) = LIVE_HAIR_SWAP.lock().ok().and_then(|mut h| h.take()) {
+            base_vars.insert(0, (hair_item, hair_var));
+        }
+    }
+    let before_hair = if whom == Who::Player && !restore && source != "live_worn" && source != "undress" {
+        live_worn_items().and_then(|w| w.into_iter().find(|&i| is_hairstyle_item(i)))
+    } else {
+        None
+    };
     // never worn nude (owner 12-16): underwear for an uncovered chest or hips, as on the preview copy. Only on the live
     // look: the wardrobe plan and the worn base keep the look as chosen.
     let shown = if source == "undress" { look.clone() } else { crate::coll_dress::covered(&look) };
-    let mut job = Job { me, who, whom, name, look: shown, inv, male, before: Vec::new(), plan: None, calls: Vec::new(), call_failed: Vec::new(), live_only: Vec::new(), restore: source == "start_outfit", from_live: source == "live_worn", base_vars, eye_wait_since: None, step: Step::Live, pairs: Vec::new(), strict, undo_refused: None, plan_look: look.clone(), unlock: Vec::new(), spot: None };
+    let mut job = Job { me, who, whom, name, look: shown, inv, male, before: Vec::new(), plan: None, calls: Vec::new(), call_failed: Vec::new(), live_only: Vec::new(), restore: source == "start_outfit", from_live: source == "live_worn", base_vars, eye_wait_since: None, step: Step::Live, pairs: Vec::new(), strict, undo_refused: None, plan_look: look.clone(), before_hair, unlock: Vec::new(), spot: None };
     match wardrobe {
         Ok((items, spot)) => match wl::plan_with(&items, &look, &in_wardrobe_catalog, source == "undress") {
             Ok(p) => {
@@ -1066,6 +1215,7 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
 pub fn tick() {
     save_look_tick();
     live_eye_tick();
+    live_hair_tick();
     live_only_tick();
     let now = crate::preview_copy::now_ms();
     let Ok(mut slot) = JOB.try_lock() else { return };
@@ -1477,6 +1627,25 @@ fn finish(j: &mut Job, live: bool) -> bool {
     j.live_only.sort_unstable();
     j.live_only.dedup();
     if j.whom == Who::Player && !j.from_live {
+        // Persist chosen hairstyle across game restarts (cleared on Restore; only written when hairstyle changed
+        // or was already persisted for this lead, so changing clothes alone never locks hair).
+        if live {
+            let model = crate::coll_dress::PLAYER_MODEL.load(Relaxed);
+            if j.restore {
+                save_hairstyle_for(model, None);
+            } else if let Some(&(hair_item, hair_var)) = j.pairs.iter().find(|&&(i, _)| is_hairstyle_item(i)) {
+                if Some(hair_item) != j.before_hair || saved_hairstyle_for(model).is_some() {
+                    let var = if hair_var == 0 || cac_core::styles::is_headwear_hair_var(hair_var) {
+                        pl::DEFAULT_PACK
+                    } else {
+                        hair_var
+                    };
+                    save_hairstyle_for(model, Some((hair_item, var)));
+                    LAST_OBSERVED_HAIR.store(hair_item, Relaxed);
+                    LIVE_HAIR_DONE.store(model, Relaxed);
+                }
+            }
+        }
         // what the next load has to put back (a Restore leaves nothing; a load-time dress of the live worn list keeps the
         // list it has: it is the same pieces again)
         if let Ok(mut l) = LAST_LIVE_ONLY.lock() {
