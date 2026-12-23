@@ -583,6 +583,11 @@ impl App {
         &self.view
     }
 
+    /// The host changed something the open page shows.
+    pub fn redraw(&mut self) {
+        self.dirty = true;
+    }
+
     pub fn backend_mut(&mut self) -> &mut dyn Backend {
         &mut *self.backend
     }

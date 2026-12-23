@@ -111,6 +111,7 @@ pub fn block_title_if_open() {
 }
 
 pub fn on_open() {
+    crate::truekeys_compat::on_open();
     PENDING_OPEN_UNTIL.store(0, Relaxed);
     POST_CLOSE_PAD_UNTIL.store(0, Relaxed);
     POST_CLOSE_KEY_UNTIL.store(0, Relaxed);
@@ -124,6 +125,7 @@ pub fn on_open() {
 }
 
 pub fn on_close() {
+    crate::truekeys_compat::on_close();
     let until = now_ms().saturating_add(400);
     POST_CLOSE_PAD_UNTIL.store(until, Relaxed);
     POST_CLOSE_KEY_UNTIL.store(until, Relaxed);

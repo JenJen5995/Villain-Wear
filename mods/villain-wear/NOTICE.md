@@ -100,6 +100,9 @@ All modules of Villain Wear — including `src/section_cam.rs` — are licensed 
 - BLAKE3 for the LARP crates (`larp/blake3-reference`): the official reference implementation by the **BLAKE3 team**
   (BLAKE3-team/BLAKE3 1.8.7, `reference_impl.rs` unchanged; CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception,
   license texts beside it).
+- TrueKeys coexistence (`src/truekeys_compat.rs`, `src/truekeys_compat_logic.rs`, `windows/src/input/hooks.rs`):
+  hook-site boundaries and cursor-sync message ID cross-checked against **FiveNine/truekeys** (GPL-3.0,
+  https://github.com/FiveNine/truekeys) and verified directly against the 1.0.2.1 title binary; no code copied.
 
 Suggested credits line (body sliders): "Body shape sliders: method and routines by KLVS and Z-ROX (Modmee); control names by SixNG."
 

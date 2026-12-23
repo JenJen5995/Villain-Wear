@@ -39,6 +39,7 @@ pub(crate) fn configure_features(game: usize, cfg: &str, frame_hook_on: bool, sw
     }
     crate::garment_studio_logic::configure(cfg);
     crate::fur_copies::configure(game, cfg);
+    crate::truekeys_compat::configure(game, cfg);
     crate::probe_live::configure(game, cfg, frame_hook_on);
     // hooks of the studio camera and the face sculpt are placed now, with the title still starting: placed at the first
     // menu opening they held the script thread 83 ms and 43 ms (owner 12-18)

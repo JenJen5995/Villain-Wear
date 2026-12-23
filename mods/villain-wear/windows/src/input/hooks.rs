@@ -188,6 +188,10 @@ pub fn real_key_down(vk: u16) -> bool {
 /// turning the game camera).
 pub static WHEEL_STICKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+pub fn wheel_open() -> bool {
+    WHEEL_STICKS.load(Relaxed)
+}
+
 /// For the worker: polls the open key now (rate limited) in case the game never asks for it. Cheap.
 pub fn poll_toggle() {
     if let Some((_, sink)) = ctx() {
@@ -1074,11 +1078,15 @@ fn store_clip(r: &RECT) {
 /// Called by the worker right AFTER `focus.open` succeeded: remembers the clip the game has in force (if it
 /// never told us) and confines the OS cursor to the game window; drops anything pending in the sink.
 pub fn on_open() {
+    crate::truekeys_compat::on_open();
     // run 38: another mod's import hook had cut ours out of the chain; put them back in front before the studio
     // relies on them (the game's GetAsyncKeyState mouse-button reads are what must read "up" now)
     let rechained = catch_unwind(AssertUnwindSafe(rechain)).unwrap_or_default();
     for line in &rechained {
         crate::log(&format!("input hooks: {line}"));
+    }
+    if crate::truekeys_compat::detected() {
+        let _ = catch_unwind(AssertUnwindSafe(refront_window_guard));
     }
     let _ = catch_unwind(AssertUnwindSafe(guard_raw_target));
     if MOUSE_BLOCK.set(true) {
@@ -1132,6 +1140,7 @@ pub fn on_open() {
 pub fn on_close() {
     // the game's clip restored below supersedes our confinement; it is no longer ours to lift
     CONFINED_SET.store(false, Release);
+    crate::truekeys_compat::on_close();
     if MOUSE_BLOCK.set(false) {
         crate::probe_live::emit_ext("mouse_block", &[("state", "off".into())]);
     }
@@ -1144,6 +1153,10 @@ pub fn on_close() {
         if hwnd != 0 {
             // SAFETY: a plain message with no pointers, to the game window our procedure is subclassed on.
             unsafe { PostMessageW(hwnd as _, WM_SETCURSOR, hwnd, ((WM_MOUSEMOVE << 16) | HTCLIENT) as isize) };
+            if crate::truekeys_compat::detected() || FRONT_PREV_WNDPROC.load(Acquire) != 0 {
+                // Wake TrueKeys's window thread immediately so it resyncs focus (if deferred) and re-pins the cursor.
+                unsafe { PostMessageW(hwnd as _, crate::truekeys_compat_logic::WM_APP_SYNC_CURSOR, 0, 0) };
+            }
         }
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1207,21 +1220,94 @@ fn release_bit(msg: u32) -> u32 {
     }
 }
 static PREV_WNDPROC: AtomicUsize = AtomicUsize::new(0);
+/// A subclass procedure placed in front of `h_window_proc` after `guard_window` ran (e.g. TrueKeys's
+/// `wheel_wndproc`), restored behind `h_window_proc` by `refront_window_guard()` on open.
+static FRONT_PREV_WNDPROC: AtomicUsize = AtomicUsize::new(0);
+/// True when a focus-gain message (`WM_SETFOCUS` / active `WM_ACTIVATE`) arrived while the studio was open
+/// and was withheld from `FRONT_PREV_WNDPROC`, so it is replayed cleanly on close.
+static DEFERRED_FOCUS_SYNC: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The window and message this thread is forwarding through `FRONT_PREV_WNDPROC`, whose own chain calls back into
+    /// `h_window_proc` with it; that call goes straight to `PREV_WNDPROC`. Any other message sent meanwhile is a new one.
+    static IN_WNDPROC: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
+    /// True during a synthetic `WM_SETFOCUS` replay to `FRONT_PREV_WNDPROC` so the chained call back to
+    /// `h_window_proc` returns `0` without double-delivering `WM_SETFOCUS` to `PREV_WNDPROC`.
+    static SWALLOW_REENTRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct WndProcGuard(Option<(usize, u32)>);
+
+impl WndProcGuard {
+    fn enter(hwnd: *mut c_void, msg: u32) -> Self {
+        let prev = IN_WNDPROC.try_with(|c| c.replace(Some((hwnd as usize, msg)))).unwrap_or(None);
+        Self(prev)
+    }
+}
+
+impl Drop for WndProcGuard {
+    fn drop(&mut self) {
+        let _ = IN_WNDPROC.try_with(|c| c.set(self.0));
+    }
+}
+
+struct SwallowReentryGuard(bool);
+
+impl SwallowReentryGuard {
+    fn enter() -> Self {
+        let prev = SWALLOW_REENTRY.try_with(|c| c.replace(true)).unwrap_or(false);
+        Self(prev)
+    }
+}
+
+impl Drop for SwallowReentryGuard {
+    fn drop(&mut self) {
+        let _ = SWALLOW_REENTRY.try_with(|c| c.set(self.0));
+    }
+}
 
 type WndProcFn = unsafe extern "system" fn(*mut c_void, u32, usize, isize) -> isize;
 
 unsafe extern "system" fn h_window_proc(hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -> isize {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, WM_NCDESTROY};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, GetForegroundWindow, SetWindowLongPtrW, GWLP_WNDPROC, WM_NCDESTROY,
+    };
     let prev = PREV_WNDPROC.load(Acquire);
     if prev == 0 {
         // SAFETY: the system's default procedure, called as the system would.
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
+    if SWALLOW_REENTRY.try_with(std::cell::Cell::get).unwrap_or(false) {
+        return 0;
+    }
+    if IN_WNDPROC.try_with(|c| crate::truekeys_compat_logic::take_reentry(c, hwnd as usize, msg)).unwrap_or(false) {
+        // Inner re-entry from `FRONT_PREV_WNDPROC` chaining back to us: continue straight to `prev`.
+        // SAFETY: `prev` is the procedure GetWindowLongPtrW returned for this window before we replaced it.
+        return unsafe { CallWindowProcW(Some(std::mem::transmute::<usize, WndProcFn>(prev)), hwnd, msg, wp, lp) };
+    }
+    let front = FRONT_PREV_WNDPROC.load(Acquire);
     if msg == WM_NCDESTROY {
         // the window is going: put the previous procedure back before passing the message on
+        let restore = if front != 0 { front } else { prev };
         // SAFETY: our own subclass of this window, undone on its last message.
-        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev as isize) };
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, restore as isize) };
         GUARD_HWND.store(0, Release);
+        FRONT_PREV_WNDPROC.store(0, Release);
+        DEFERRED_FOCUS_SYNC.store(false, Release);
+    } else if crate::truekeys_compat_logic::is_truekeys_sync_cursor_msg(msg) {
+        let open = catch_unwind(AssertUnwindSafe(|| {
+            ctx().is_some_and(|(focus, _)| focus.verdict(Call::RawInputMouse, now_ms()) != Verdict::Pass)
+        }))
+        .unwrap_or(false);
+        if open {
+            hide(H_OTHER);
+            return 0;
+        }
+        if front != 0 && DEFERRED_FOCUS_SYNC.swap(false, AcqRel) && unsafe { GetForegroundWindow() } == hwnd {
+            let _swallow = SwallowReentryGuard::enter();
+            // SAFETY: replays WM_SETFOCUS only to `front` (e.g. TrueKeys) after focus returned while open.
+            let _ = unsafe { CallWindowProcW(Some(std::mem::transmute::<usize, WndProcFn>(front)), hwnd, 0x0007, 0, 0) };
+        }
     } else if msg == WM_INPUT {
         // the larp host turns its camera from WM_INPUT in this very procedure (its own GetRawInputData, which no
         // import hook sees): while the studio is open the item is read here first and routed (`RightDrag`)
@@ -1350,8 +1436,65 @@ unsafe extern "system" fn h_window_proc(hwnd: *mut c_void, msg: u32, wp: usize, 
             return if msg == 0x020B || msg == 0x020D { 1 } else { 0 };
         }
     }
+    let tk = crate::truekeys_compat::detected();
+    let open = (front != 0 || tk)
+        && catch_unwind(AssertUnwindSafe(|| {
+            ctx().is_some_and(|(focus, _)| focus.verdict(Call::RawInputMouse, now_ms()) != Verdict::Pass)
+        }))
+        .unwrap_or(false);
+    if open && tk {
+        if front != 0 && crate::truekeys_compat_logic::is_focus_gain_msg(msg, wp) {
+            DEFERRED_FOCUS_SYNC.store(true, Release);
+        }
+        // Fallback if TrueKeys subclassed `hwnd` before `guard_window` ran (`prev` is `wheel_wndproc`):
+        // swallow WM_MOUSEMOVE while open so `confine::after` does not re-pin on every move.
+        if front == 0 && msg == 0x0200 {
+            hide(H_OTHER);
+            return 0;
+        }
+    }
+    if front != 0 && crate::truekeys_compat_logic::should_forward_to_front_wndproc(open, tk, msg, wp) {
+        let _guard = WndProcGuard::enter(hwnd, msg);
+        // SAFETY: `front` is the procedure that subclassed `hwnd` after us; `IN_WNDPROC` prevents recursion.
+        return unsafe { CallWindowProcW(Some(std::mem::transmute::<usize, WndProcFn>(front)), hwnd, msg, wp, lp) };
+    }
     // SAFETY: `prev` is the procedure GetWindowLongPtrW returned for this window before we replaced it.
     unsafe { CallWindowProcW(Some(std::mem::transmute::<usize, WndProcFn>(prev)), hwnd, msg, wp, lp) }
+}
+
+/// If another mod (e.g. TrueKeys's `wheel_wndproc`) subclassed the game window after `guard_window`,
+/// puts `h_window_proc` back in front and records the displaced procedure in `FRONT_PREV_WNDPROC`
+/// (leaving `PREV_WNDPROC` untouched because the displaced procedure already chains to `h_window_proc`).
+fn refront_window_guard() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC};
+    let hwnd = GUARD_HWND.load(Acquire);
+    if hwnd == 0 || PREV_WNDPROC.load(Acquire) == 0 {
+        return;
+    }
+    let ours = h_window_proc as WndProcFn as usize;
+    // SAFETY: a window of this process previously guarded by `guard_window`.
+    let cur = unsafe { GetWindowLongPtrW(hwnd as *mut c_void, GWLP_WNDPROC) } as usize;
+    if cur == 0 || cur == ours {
+        return;
+    }
+    let existing = FRONT_PREV_WNDPROC.load(Acquire);
+    if existing != 0 && cur != existing {
+        return;
+    }
+    FRONT_PREV_WNDPROC.store(cur, Release);
+    // SAFETY: puts our existing subclass back at the head of the WndProc chain.
+    let was = unsafe { SetWindowLongPtrW(hwnd as *mut c_void, GWLP_WNDPROC, ours as isize) } as usize;
+    if was == 0 {
+        FRONT_PREV_WNDPROC.store(existing, Release);
+        return;
+    }
+    if was != cur && was != ours {
+        FRONT_PREV_WNDPROC.store(was, Release);
+    }
+    crate::log(&format!(
+        "window guard: {hwnd:#x} put back in front of {was:#x} (chained behind ours -> {:#x})",
+        PREV_WNDPROC.load(Acquire)
+    ));
 }
 
 const WM_INPUT: u32 = 0x00FF;
@@ -1389,6 +1532,11 @@ fn route_window_raw(lp: isize) -> bool {
         if dx != 0 || dy != 0 {
             RAW_MOVES.fetch_add(1, Relaxed);
         }
+    }
+    // TrueKeys turns its own camera from this input
+    if crate::truekeys_compat::detected() {
+        sink.feed_raw(ev, now);
+        return false;
     }
     let (feed, pass) = RIGHT_DRAG.route(ev);
     if let Some(f) = feed {
@@ -1430,17 +1578,20 @@ pub fn guard_window(hwnd: usize) -> Option<String> {
     Some(format!("window guard: {hwnd:#x} procedure in front of {was:#x} (mouse presses and wheel hidden while the studio is open)"))
 }
 
-/// The window the process's raw mouse input is registered to, when that is not the game window (VODKA may read it
-/// on a window of its own: staxx 12-19, about 30 WM_INPUT a second reached the game window while the mouse moved),
-/// and the procedure ours sits in front of.
-static RAW_TARGET: AtomicUsize = AtomicUsize::new(0);
-static RAW_TARGET_PREV: AtomicUsize = AtomicUsize::new(0);
+/// Windows that the process's raw mouse input is registered to when not the game window (VODKA and
+/// TrueKeys's `TruekeysRawMouseInput` message window may each register their own target), paired with
+/// the procedure ours sits in front of. Up to 4 independent targets are tracked.
+const MAX_RAW_TARGETS: usize = 4;
+static RAW_TARGETS: [(AtomicUsize, AtomicUsize); MAX_RAW_TARGETS] =
+    [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; MAX_RAW_TARGETS];
 /// The last registration logged (target + flags + 1), so each one is said once.
 static RAW_TARGET_SAID: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "system" fn h_raw_target_proc(hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, WM_NCDESTROY};
-    let prev = RAW_TARGET_PREV.load(Acquire);
+    let target = hwnd as usize;
+    let slot = RAW_TARGETS.iter().find(|(h, _)| h.load(Acquire) == target);
+    let prev = slot.map_or(0, |(_, p)| p.load(Acquire));
     if prev == 0 {
         // SAFETY: the system's default procedure, called as the system would.
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
@@ -1448,7 +1599,10 @@ unsafe extern "system" fn h_raw_target_proc(hwnd: *mut c_void, msg: u32, wp: usi
     if msg == WM_NCDESTROY {
         // SAFETY: our own subclass of this window, undone on its last message.
         unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev as isize) };
-        RAW_TARGET.store(0, Release);
+        if let Some((h, p)) = slot {
+            h.store(0, Release);
+            p.store(0, Release);
+        }
     } else if msg == WM_INPUT {
         // the same routing as the game window's: the studio's while it is open, the host's otherwise
         let pass = catch_unwind(AssertUnwindSafe(|| route_window_raw(lp))).unwrap_or(true);
@@ -1463,7 +1617,8 @@ unsafe extern "system" fn h_raw_target_proc(hwnd: *mut c_void, msg: u32, wp: usi
 }
 
 /// When the studio opens: finds the window the raw mouse is registered to and, if it is another window of this
-/// process, puts `h_raw_target_proc` in front of it (once). Logs each registration found once.
+/// process, puts `h_raw_target_proc` in front of it (once per window, up to `MAX_RAW_TARGETS`). Logs each
+/// registration found once.
 fn guard_raw_target() {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::{GetRegisteredRawInputDevices, RAWINPUTDEVICE};
@@ -1493,13 +1648,7 @@ fn guard_raw_target() {
         say(key, format!("raw mouse: registered to {} (flags {flags:#x})", if t == 0 { "the focus window" } else { "the game window" }));
         return;
     }
-    let held = RAW_TARGET.load(Acquire);
-    if held == t {
-        return;
-    }
-    if held != 0 {
-        // one subclass at a time: the procedure in front of the first window keeps its own previous procedure
-        say(key, format!("raw mouse: registered to {t:#x} now (flags {flags:#x}); {held:#x} stays guarded, the new one is not"));
+    if RAW_TARGETS.iter().any(|(h, _)| h.load(Acquire) == t) {
         return;
     }
     let mut pid = 0u32;
@@ -1516,18 +1665,25 @@ fn guard_raw_target() {
         say(key, format!("raw mouse: registered to {t:#x} (flags {flags:#x}), procedure {prev:#x}, not guarded"));
         return;
     }
-    RAW_TARGET_PREV.store(prev, Release);
-    // SAFETY: as above.
+    let Some((slot_h, slot_p)) = RAW_TARGETS.iter().find(|(h, _)| h.load(Acquire) == 0) else {
+        say(key, format!("raw mouse: registered to {t:#x} (flags {flags:#x}), all {MAX_RAW_TARGETS} raw-target slots full"));
+        return;
+    };
+    slot_p.store(prev, Release);
+    if slot_h.compare_exchange(0, t, AcqRel, Acquire).is_err() {
+        return;
+    }
+    // SAFETY: as above; `(t, prev)` is visible before `h_raw_target_proc` can be called.
     let was = unsafe { SetWindowLongPtrW(t as _, GWLP_WNDPROC, ours as isize) } as usize;
     if was == 0 {
-        RAW_TARGET_PREV.store(0, Release);
+        slot_h.store(0, Release);
+        slot_p.store(0, Release);
         say(key, format!("raw mouse: registered to {t:#x} (flags {flags:#x}), SetWindowLongPtrW failed"));
         return;
     }
-    if was != prev {
-        RAW_TARGET_PREV.store(was, Release);
+    if was != prev && was != ours {
+        slot_p.store(was, Release);
     }
-    RAW_TARGET.store(t, Release);
     say(key, format!("raw mouse: registered to its own window {t:#x} (flags {flags:#x}, game window {game:#x}); its raw input is routed while the studio is open"));
 }
 

@@ -35,6 +35,8 @@ texture_override = on
 eye_tint_scope = lead
 mesh_patch_strands = on
 anim_wheel = on
+# Pauses TrueKeys while the menu is open; off leaves it alone.
+truekeys_compat = on
 # Windows studio keys (these lines are the defaults; remove the # to change one). A key is a letter, digit, F1..F24,
 # a name (backslash, home, numpad*, space, ...) or a hex code (0x4E); off turns one off. A pad chord is two or more
 # of a b x y lb rb l3 r3 view menu up down left right joined by + (the first button is held first). A bad value is

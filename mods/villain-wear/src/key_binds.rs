@@ -10,8 +10,9 @@
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 
-use cac_core::hotkey_cfg::Hotkeys;
+use cac_core::hotkey_cfg::{self, Action, Captured, Hotkeys};
 use cac_core::key_binds::{self as kb, Bind, Tracker};
+use cac_core::menu_settings as ms;
 use cac_ui::app::Key;
 use cac_ui::keymap;
 
@@ -28,6 +29,44 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static CLEAN_TOGGLES: AtomicU32 = AtomicU32::new(0);
 
+/// Mod load: the keys from the render config `cfg`, with the Settings page's own choices over them.
+pub fn install(cfg: &str) -> Vec<String> {
+    let chosen = crate::beside(ms::FILE).and_then(|p| ms::read_existing(&p)).unwrap_or_default();
+    let (keys, warnings) = Hotkeys::parse(&format!("{cfg}\n{chosen}"), keymap::bind_reserved);
+    let host: &'static [Action] = if crate::hotkeys::HOST_ACTIONS { &Action::IN_HOTKEY_EDITOR } else { &[] };
+    hotkey_cfg::install(keys, host);
+    warnings
+}
+
+/// The keys in use.
+pub fn hotkeys() -> Hotkeys {
+    let live = || hotkey_cfg::with_live(|l| l.keys);
+    live().unwrap_or_else(|| {
+        for w in install(&crate::read_render_cfg()) {
+            crate::log(&format!("hotkeys: {w}"));
+        }
+        live().unwrap_or_default()
+    })
+}
+
+/// A key the open studio received: true when the Settings page's rebinding took it. A new key is kept in the settings
+/// file.
+pub fn capture(vk: u16, down: bool) -> bool {
+    match hotkey_cfg::with_live(|l| l.on_key(vk, down, |k| keymap::bind_reserved(k) || crate::hotkeys::taken(k))).unwrap_or(Captured::Pass) {
+        Captured::Pass => false,
+        Captured::Used => true,
+        Captured::Bound(a, vk) => {
+            let line = format!("{} = {}\n", a.name(), hotkey_cfg::format_key(vk));
+            let ok = crate::beside(ms::FILE).is_some_and(|p| {
+                let _held = ms::FILE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+                ms::read_existing(&p).is_some_and(|old| crate::write_beside_atomic(ms::FILE, &ms::merge(&old, &line)))
+            });
+            crate::log(&format!("hotkeys: {} ({})", line.trim_end(), if ok { "saved" } else { "NOT saved" }));
+            true
+        }
+    }
+}
+
 /// A chord that already has a studio meaning: a keymap, camera or open key, or one of the configured hotkeys.
 fn reserved(h: &Hotkeys, vk: u16) -> bool {
     keymap::bind_reserved(vk)
@@ -36,10 +75,8 @@ fn reserved(h: &Hotkeys, vk: u16) -> bool {
         || [h.compare_key, h.section_cam_key, h.focus_key, h.save_key, h.restore_key, h.hold_save_key].contains(&vk)
 }
 
-fn load(text: &str) -> (State, Vec<String>) {
-    let (hotkeys, mut warnings) = Hotkeys::parse(text, keymap::bind_reserved);
-    let (binds, w) = kb::parse(text, |a| keymap::bind_action(a).is_some(), |vk, _| reserved(&hotkeys, vk));
-    warnings.extend(w);
+fn load(text: &str, hotkeys: Hotkeys) -> (State, Vec<String>) {
+    let (binds, warnings) = kb::parse(text, |a| keymap::bind_action(a).is_some(), |vk, _| reserved(&hotkeys, vk));
     (State { hotkeys, binds, tracker: Tracker::default(), clean_down: false, queue: vec![] }, warnings)
 }
 
@@ -50,14 +87,24 @@ fn held_mods() -> u8 {
 
 /// Script thread, every tick.
 pub fn tick() {
+    let now = hotkeys();
     let Ok(mut guard) = STATE.lock() else { return };
     let st = guard.get_or_insert_with(|| {
-        let (st, warnings) = load(&crate::read_render_cfg());
+        let (st, warnings) = load(&crate::read_render_cfg(), now);
         for w in warnings {
             crate::log(&format!("key_binds: {w}"));
         }
         st
     });
+    if st.hotkeys != now {
+        // a key the Settings page gave to a hotkey is no longer a binding's
+        st.binds.retain(|b| !reserved(&now, b.vk));
+        st.tracker = Tracker::default();
+        st.hotkeys = now;
+    }
+    if hotkey_cfg::capturing() {
+        return;
+    }
     let mods = held_mods();
     let State { binds, tracker, queue, hotkeys, clean_down, .. } = st;
     for i in tracker.step(binds, hooks::real_key_down, mods) {
@@ -93,7 +140,8 @@ mod tests {
 
     #[test]
     fn config_loads_binds_and_refuses_taken_keys() {
-        let (st, w) = load("key_binds = F6:undo, F3:redo, Tab:save, End:fits, F10:fits, Ctrl+F7:redo\nclean_key = F10\n");
+        let text = "key_binds = F6:undo, F3:redo, Tab:save, End:fits, F10:fits, Ctrl+F7:redo\nclean_key = F10\n";
+        let (st, w) = load(text, Hotkeys::parse(text, keymap::bind_reserved).0);
         let got: Vec<_> = st.binds.iter().map(|b| (kb::format_chord(b.vk, b.mods), b.action.as_str())).collect();
         assert_eq!(got, [("F6".to_string(), "undo"), ("Ctrl+F7".to_string(), "redo")]);
         assert_eq!(w.len(), 4, "{w:?}");
@@ -102,7 +150,7 @@ mod tests {
 
     #[test]
     fn no_config_no_binds_default_clean_key() {
-        let (st, w) = load("");
+        let (st, w) = load("", Hotkeys::default());
         assert!(st.binds.is_empty() && w.is_empty());
         assert_eq!(st.hotkeys.clean_key, Some(cac_core::hotkey_cfg::DEFAULT_CLEAN_KEY));
     }

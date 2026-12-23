@@ -219,6 +219,29 @@ pub fn format_toggle_studio_binding() -> Option<String> {
     crate::host()?.actions_ext().format_binding(id)
 }
 
+/// The ids of `cac_core::hotkey_cfg::Action::IN_HOTKEY_EDITOR`, in its order.
+fn host_key_ids() -> [ActionId; 5] {
+    [&TOGGLE_STUDIO_ID, &COMPARE_LOOK_ID, &SECTION_CAM_ID, &CYCLE_FOCUS_ID, &SAVE_LOOK_ID].map(|id| id.load(Acquire))
+}
+
+/// Gives the Settings page the Hotkey Editor's current keys.
+pub fn show_host_keys() {
+    let Some(host) = crate::host() else { return };
+    let labels = host_key_ids().map(|id| if id == 0 { None } else { host.actions_ext().format_binding(id) }.unwrap_or_default());
+    cac_core::hotkey_cfg::with_live(|l| l.host_labels = labels.into());
+}
+
+/// One of our Hotkey Editor actions has this key without a modifier.
+pub fn taken(vk: u16) -> bool {
+    let Some(host) = crate::host() else { return false };
+    let [a, b, c, d, e] = host_key_ids();
+    [a, b, c, d, e, WEAR_LOOK_ID.load(Acquire), ANIM_WHEEL_ID.load(Acquire)]
+        .into_iter()
+        .filter(|&id| id != 0)
+        .filter_map(|id| host.actions_ext().get_binding(id))
+        .any(|(k, _)| k.modifiers == 0 && u16::from(k.vk) == vk)
+}
+
 const PAD_HINT_ORDER: [(u32, PadButton); 14] = [
     (PAD_MENU, PadButton::Menu),
     (PAD_VIEW, PadButton::View),

@@ -17,6 +17,7 @@ Villain Wear is **self-contained** — no external files are required to use it:
 ## Controls & Frame Generation
 
 - **Open / close studio:** `F5` or `RB + D-pad Left` (configurable via `menu_key` in `vicky-swap.ini`; `F3` remains PengVIn's perf HUD).
+- **Changing keys:** Settings > Keys in the menu. On PengVIn the studio, compare, camera, focus and save keys are changed in its Hotkey Editor.
 - **Windows keys:** the Windows build reads `studio_key` (default `F3`), `studio_pad` (`RB+Left`), `compare_key` (`C`, held), `section_cam_key` (`numpad*`), `focus_key` (`V`) and `save_key` (`backslash`; Shift + it wears) from `villain-wear-render.txt` beside the DLL. A key is a letter, digit, `F1`..`F24`, a name or a hex code; `off` turns `studio_key` or `studio_pad` off (not both). A bad value is logged and the default stays. The hint bar and the start line show the configured binding.
 - **Frame generation:** Supported on FSR FG, Apex NR, XeFG, and DLSS-G (SDR and HDR10). The studio plane is composited after frame interpolation on both real and generated frames.
 

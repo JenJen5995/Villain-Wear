@@ -38,5 +38,7 @@ texture_override = on
 eye_tint_scope = lead
 mesh_patch_strands = on
 anim_wheel = on
+# Pauses TrueKeys while the menu is open; off leaves it alone.
+truekeys_compat = on
 # restores only the absent anatomy when the title equips a hollow story body on Lucia or Jason
 story_body_repair = on

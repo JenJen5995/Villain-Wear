@@ -1,1 +1,1 @@
-03aca57c2091d893b3b70cdc2df0777027cd3744b53c182d55d5e9de9a0c58e2  villain-wear-0.2.3-beta.2-source.tar.gz
+e38a0bd9f14b483fcb1e85cb91661e13099e7bba98b4ef9e5ed4644fe084473f  villain-wear-0.2.3-beta.3-source.tar.gz

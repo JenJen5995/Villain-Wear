@@ -11,7 +11,6 @@
 
 use std::sync::Mutex;
 
-use cac_core::hotkey_cfg::Hotkeys;
 use cac_core::restore_points::{self as rp, HoldTimer};
 use cac_core::store::SlotBook;
 use cac_core::Gender;
@@ -22,13 +21,12 @@ use crate::input::hooks;
 pub const WHY_RESTORE: &str = "restore_point";
 
 struct State {
-    keys: Option<Hotkeys>,
     books: [Option<SlotBook>; 2],
     hold: HoldTimer,
     restore_down: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { keys: None, books: [None, None], hold: HoldTimer::new(), restore_down: false });
+static STATE: Mutex<State> = Mutex::new(State { books: [None, None], hold: HoldTimer::new(), restore_down: false });
 
 fn idx(lead: Gender) -> usize {
     usize::from(lead == Gender::Male)
@@ -109,16 +107,11 @@ pub fn hold_save(lead: Gender) -> Result<String, String> {
 /// Script thread, every tick: reads the keys and acts on them.
 pub fn tick() {
     let now = crate::preview_copy::now_ms();
-    let keys = {
-        let Ok(mut s) = STATE.lock() else { return };
-        *s.keys.get_or_insert_with(|| {
-            let (h, warnings) = Hotkeys::parse(&crate::read_render_cfg(), |_| false);
-            for w in warnings {
-                crate::log(&format!("restore_points: {w}"));
-            }
-            h
-        })
-    };
+    let keys = crate::key_binds::hotkeys();
+    // a key pressed for the Settings page's rebinding restores and saves nothing
+    if cac_core::hotkey_cfg::capturing() {
+        return;
+    }
     let (restore_down, hold_down) = (hooks::real_key_down(keys.restore_key), hooks::real_key_down(keys.hold_save_key));
     let (restore_edge, hold_fire) = {
         let Ok(mut s) = STATE.lock() else { return };

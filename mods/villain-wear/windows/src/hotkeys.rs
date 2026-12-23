@@ -2,16 +2,16 @@
 //! Windows the keys come from `villain-wear-render.txt` (`studio_key`, `studio_pad`, `compare_key`, `section_cam_key`,
 //! `focus_key`, `save_key`; parsed and validated in `cac_core::hotkey_cfg`). The defaults are the old fixed keys: F3 or
 //! RB + D-pad Left opens the studio, C holds the compare view, Numpad * toggles the section camera, V moves the
-//! focus, backslash saves (Shift + backslash wears). Focus, Save and Wear stay keymap keys.
+//! focus, backslash saves (Shift + backslash wears). The menu's Settings page (Keys) rebinds them
+//! live. Focus, Save and Wear stay keymap keys.
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU32};
-use std::sync::RwLock;
 
+use cac_core::anim_wheel::PadChord;
 use cac_core::hotkey_cfg::{self, Hotkeys};
 use cac_input_pure::InputSink;
 use cac_ui::app::PadButton;
-use cac_ui::keymap;
 
 pub const ACT_SECTION_CAM: u32 = 1 << 0;
 pub const ACT_CYCLE_FOCUS: u32 = 1 << 1;
@@ -23,31 +23,17 @@ pub const HOST_ACTIONS: bool = false;
 
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static COMPARE: AtomicBool = AtomicBool::new(false);
-static KEYS: RwLock<Option<Hotkeys>> = RwLock::new(None);
 
 fn keys() -> Hotkeys {
-    KEYS.read().ok().and_then(|k| *k).unwrap_or_default()
-}
-
-/// A key some studio feature already uses, so a rebinding of another action may not take it.
-fn reserved(vk: u16) -> bool {
-    keymap::key_of(vk, false).is_some()
-        || keymap::key_of(vk, true).is_some()
-        || is_camera_key(vk)
-        || matches!(vk, keymap::VK_F3 | keymap::VK_C | keymap::VK_V | keymap::VK_MULTIPLY | 0x25..=0x28 | 0x1B | 0x0D | 0x08)
-}
-
-fn is_camera_key(vk: u16) -> bool {
-    use keymap::*;
-    [VK_NUMPAD4, VK_NUMPAD6, VK_NUMPAD8, VK_NUMPAD2, VK_ADD, VK_SUBTRACT].contains(&vk)
+    crate::key_binds::hotkeys()
 }
 
 /// Mod load: reads the keys from the config text; a bad value is logged and its default kept.
 pub fn configure(cfg: &str) {
-    let (h, warnings) = Hotkeys::parse(cfg, reserved);
-    for w in &warnings {
+    for w in crate::key_binds::install(cfg) {
         crate::log(&format!("hotkeys: {w}"));
     }
+    let h = keys();
     crate::log(&format!(
         "hotkeys: {}; compare {}, section camera {}, focus {}, save {}",
         h.open_hint(),
@@ -56,9 +42,6 @@ pub fn configure(cfg: &str) {
         hotkey_cfg::pretty_key(h.focus_key),
         hotkey_cfg::pretty_key(h.save_key)
     ));
-    if let Ok(mut k) = KEYS.write() {
-        *k = Some(h);
-    }
 }
 
 /// Puts the open key and the pad chord on the input sink (before the hooks run).
@@ -97,8 +80,17 @@ pub fn is_compare_down() -> bool {
 }
 
 /// The studio toggle's binding: always present on Windows (PengVIn: the Hotkey Editor's chords).
-pub fn toggle_studio_binding() -> Option<()> {
-    Some(())
+pub fn toggle_studio_binding() -> Option<(Option<u16>, Option<PadChord>)> {
+    let h = keys();
+    Some((h.studio_key, h.studio_pad))
+}
+
+/// PengVIn: the Hotkey Editor's keys for the Settings page. None here, every key is the page's own.
+pub fn show_host_keys() {}
+
+/// The animation wheel has this key.
+pub fn taken(vk: u16) -> bool {
+    u8::try_from(vk).is_ok_and(|k| crate::anim_wheel::opener_key_down(&[k]))
 }
 
 fn pad_button(bit: u16) -> Option<PadButton> {
@@ -123,10 +115,9 @@ fn pad_button(bit: u16) -> Option<PadButton> {
 }
 
 /// The hint bar's Close entry for the studio toggle: its key, and its pad chord in press order.
-pub fn toggle_studio_hint(_: ()) -> (Option<String>, Vec<PadButton>) {
-    let h = keys();
-    let key = h.studio_key.map(hotkey_cfg::pretty_key);
-    let pad = h.studio_pad.map(|c| hotkey_cfg::pad_bits_in_order(c).into_iter().filter_map(pad_button).collect()).unwrap_or_default();
+pub fn toggle_studio_hint((key, pad): (Option<u16>, Option<PadChord>)) -> (Option<String>, Vec<PadButton>) {
+    let key = key.map(hotkey_cfg::pretty_key);
+    let pad = pad.map(|c| hotkey_cfg::pad_bits_in_order(c).into_iter().filter_map(pad_button).collect()).unwrap_or_default();
     (key, pad)
 }
 

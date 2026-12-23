@@ -658,6 +658,7 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
             presenter.app_mut().set_pad_style(if hooks::pad_is_playstation() { cac_ui::app::PadStyle::PlayStation } else { cac_ui::app::PadStyle::Xbox });
             if now.saturating_sub(last_toggle_check) >= 500 || toggle_bound.is_none() {
                 last_toggle_check = now;
+                crate::hotkeys::show_host_keys();
                 let bound = crate::hotkeys::toggle_studio_binding();
                 if bound != toggle_bound {
                     toggle_bound = bound;
@@ -985,6 +986,7 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
             }
             crate::capture::ui_tick(false, false);
             if was_open {
+                cac_core::hotkey_cfg::with_live(|l| l.cancel());
                 hooks::on_close();
                 crate::eye_colour::menu_closed();
                 crate::addon_host::panels_menu_closed();
@@ -1051,7 +1053,7 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
             presenter.set_clean(on);
         }
         let bound = crate::key_binds::take_keys();
-        if !search_focused {
+        if !search_focused && !cac_core::hotkey_cfg::capturing() {
             keys.extend(bound);
             if pending_actions & crate::hotkeys::ACT_CYCLE_FOCUS != 0 {
                 keys.push(Key::StudioFocus);
@@ -1064,6 +1066,11 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
             }
         }
         while let Some(e) = SINK.pop_key() {
+            if crate::key_binds::capture(e.vk, e.down) {
+                crate::hotkeys::apply_sink(&SINK);
+                presenter.app_mut().redraw();
+                continue;
+            }
             let shift = hooks::shift_held(&SINK);
             crate::hotkeys::on_key(e.vk, e.down);
             cam_keys.apply(e.vk, e.down);

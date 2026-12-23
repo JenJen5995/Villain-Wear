@@ -53,6 +53,10 @@ impl App {
 
     pub(super) fn handle_input(&mut self, input: &Input, w: f32, _h: f32) {
         let _ = w;
+        // a click or a menu key elsewhere ends the wait for a new key (the key itself never comes here)
+        if input.click || !input.keys.is_empty() {
+            cac_core::hotkey_cfg::with_live(|l| l.cancel());
+        }
         // the Wear confirm card owns all input while shown (it is drawn over everything, the model browser too)
         if self.wear_confirm.is_some() {
             self.handle_wear_confirm_input(input);

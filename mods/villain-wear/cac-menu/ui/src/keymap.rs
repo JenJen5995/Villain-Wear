@@ -388,6 +388,7 @@ pub fn bind_action(name: &str) -> Option<Key> {
 pub fn bind_reserved(vk: u16) -> bool {
     key_of(vk, false).is_some()
         || key_of(vk, true).is_some()
+        || matches!(vk, 0x08 | 0x0D | 0x1B | 0x25..=0x28) // Backspace, Enter, Esc, arrows
         || [VK_F3, VK_C, VK_V, VK_NUMPAD4, VK_NUMPAD6, VK_NUMPAD8, VK_NUMPAD2, VK_ADD, VK_SUBTRACT, VK_MULTIPLY].contains(&vk)
 }
 

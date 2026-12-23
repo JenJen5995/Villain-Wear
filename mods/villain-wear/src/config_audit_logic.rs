@@ -35,7 +35,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "story_body_repair", "story_jason_moves", "story_lucia_moves", "story_swap_places", "strand_zones",
     "studio_adapter", "studio_key", "studio_lights", "studio_pad", "studio_portrait", "studio_ui", "takeover_cycle_s",
     "takeover_items", "test_suite", "test_suite_delay_s", "texture_override", "tint_test", "tint_test_value",
-    "tint_test_view", "walk_style", "world_freeze", "world_freeze_time_scale",
+    "tint_test_view", "truekeys_compat", "walk_style", "world_freeze", "world_freeze_time_scale",
 ];
 
 /// The `key = value` lines (comments stripped, `#` starts one) whose key no reader knows: typos or keys of an older

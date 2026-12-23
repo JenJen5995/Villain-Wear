@@ -16,6 +16,8 @@
 //! Keys are a letter, a digit, `F1`..`F24`, a name from [`KEY_NAMES`] or a hex virtual key (`0x4E`). Pad chords are
 //! button names joined by `+` (see [`crate::anim_wheel::parse_pad_chord`]).
 
+use std::sync::Mutex;
+
 use crate::anim_wheel::{pad, parse_key, parse_pad_chord, PadChord};
 
 pub const DEFAULT_STUDIO_KEY: u16 = 0x72;
@@ -247,6 +249,223 @@ impl Hotkeys {
     }
 }
 
+/// One rebindable key of the Settings page's Keys section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Studio,
+    Compare,
+    SectionCam,
+    Focus,
+    Save,
+    Restore,
+    HoldSave,
+    Clean,
+}
+
+impl Action {
+    pub const ALL: [Action; 8] =
+        [Action::Studio, Action::Compare, Action::SectionCam, Action::Focus, Action::Save, Action::Restore, Action::HoldSave, Action::Clean];
+    /// The keys PengVIn's Hotkey Editor owns on Linux: shown here, changed there.
+    pub const IN_HOTKEY_EDITOR: [Action; 5] = [Action::Studio, Action::Compare, Action::SectionCam, Action::Focus, Action::Save];
+
+    /// The config key.
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Studio => "studio_key",
+            Action::Compare => "compare_key",
+            Action::SectionCam => "section_cam_key",
+            Action::Focus => "focus_key",
+            Action::Save => "save_key",
+            Action::Restore => "restore_key",
+            Action::HoldSave => "hold_save_key",
+            Action::Clean => "clean_key",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Studio => "Open / close studio",
+            Action::Compare => "Compare",
+            Action::SectionCam => "Section camera",
+            Action::Focus => "Move focus",
+            Action::Save => "Save look",
+            Action::Restore => "Restore character",
+            Action::HoldSave => "Quick save",
+            Action::Clean => "Hide menu",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            Action::Studio => "Opens and closes Villain Wear",
+            Action::Compare => "Hold to see the look from before",
+            Action::SectionCam => "Turns the section camera on or off",
+            Action::Focus => "Moves between the panel, camera buttons and browser",
+            Action::Save => "Saves the look; with Shift, wears it",
+            Action::Restore => "Puts back the last good look",
+            Action::HoldSave => "Hold for a second to save the look",
+            Action::Clean => "Hides the menu for recording",
+        }
+    }
+}
+
+impl Hotkeys {
+    pub fn key(&self, a: Action) -> Option<u16> {
+        match a {
+            Action::Studio => self.studio_key,
+            Action::Compare => Some(self.compare_key),
+            Action::SectionCam => Some(self.section_cam_key),
+            Action::Focus => Some(self.focus_key),
+            Action::Save => Some(self.save_key),
+            Action::Restore => Some(self.restore_key),
+            Action::HoldSave => Some(self.hold_save_key),
+            Action::Clean => self.clean_key,
+        }
+    }
+
+    /// These keys with `a` on `vk`, or why it cannot be. Anything accepted here is also accepted by [`Hotkeys::parse`].
+    pub fn rebind(&self, a: Action, vk: u16, reserved: impl Fn(u16) -> bool) -> Result<Hotkeys, String> {
+        if modifier(vk) {
+            return Err(format!("{} cannot be used alone", modifier_name(vk)));
+        }
+        if let Some(o) = Action::ALL.into_iter().find(|&o| o != a && self.key(o) == Some(vk)) {
+            return Err(format!("{} is already used by {}", pretty_key(vk), o.label()));
+        }
+        if Hotkeys::default().key(a) != Some(vk) && reserved(vk) {
+            return Err(format!("{} is already used by the menu", pretty_key(vk)));
+        }
+        let mut h = *self;
+        match a {
+            Action::Studio => h.studio_key = Some(vk),
+            Action::Compare => h.compare_key = vk,
+            Action::SectionCam => h.section_cam_key = vk,
+            Action::Focus => h.focus_key = vk,
+            Action::Save => h.save_key = vk,
+            Action::Restore => h.restore_key = vk,
+            Action::HoldSave => h.hold_save_key = vk,
+            Action::Clean => h.clean_key = Some(vk),
+        }
+        Ok(h)
+    }
+}
+
+fn modifier_name(vk: u16) -> &'static str {
+    match vk {
+        0x10 | 0xA0 | 0xA1 => "Shift",
+        0x11 | 0xA2 | 0xA3 => "Ctrl",
+        0x12 | 0xA4 | 0xA5 => "Alt",
+        _ => "The Windows key",
+    }
+}
+
+const VK_BACK: u16 = 0x08;
+const VK_RETURN: u16 = 0x0D;
+const VK_ESCAPE: u16 = 0x1B;
+
+/// The keys in use, and the rebinding the Settings page has open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Live {
+    pub keys: Hotkeys,
+    /// The actions whose key the host owns: shown with its label, not rebound here.
+    pub host: &'static [Action],
+    /// The host's bindings as text, in the order of `host`.
+    pub host_labels: Vec<String>,
+    /// Waiting for the new key of this action.
+    pub capture: Option<Action>,
+    /// Why the last key pressed was refused.
+    pub refused: Option<String>,
+    /// The key that went down during the capture; it counts when it is released, so no poller sees the new key held.
+    pressed: Option<u16>,
+}
+
+/// What a key event did to the open rebinding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Captured {
+    /// Not the rebinding's key.
+    Pass,
+    /// The rebinding took it.
+    Used,
+    /// The action has this key now.
+    Bound(Action, u16),
+}
+
+impl Live {
+    pub fn new(keys: Hotkeys, host: &'static [Action]) -> Live {
+        Live { keys, host, host_labels: vec![], capture: None, refused: None, pressed: None }
+    }
+
+    pub fn begin(&mut self, a: Action) {
+        (self.capture, self.refused, self.pressed) = ((!self.host.contains(&a)).then_some(a), None, None);
+    }
+
+    /// The key of `a` for display.
+    pub fn shown(&self, a: Action) -> String {
+        match self.host.iter().position(|&h| h == a) {
+            Some(i) => self.host_labels.get(i).filter(|l| !l.is_empty()).cloned(),
+            None => self.keys.key(a).map(pretty_key),
+        }
+        .unwrap_or_else(|| "Off".to_owned())
+    }
+
+    pub fn cancel(&mut self) {
+        (self.capture, self.refused, self.pressed) = (None, None, None);
+    }
+
+    /// Esc cancels, Backspace asks for the default key, any other key is the new one. Enter is ignored: it opened the
+    /// rebinding and may still repeat.
+    pub fn on_key(&mut self, vk: u16, down: bool, reserved: impl Fn(u16) -> bool) -> Captured {
+        let Some(a) = self.capture else { return Captured::Pass };
+        if down {
+            if vk != VK_RETURN {
+                self.pressed = Some(vk);
+            }
+            return Captured::Used;
+        }
+        if self.pressed != Some(vk) {
+            return Captured::Pass;
+        }
+        self.pressed = None;
+        let vk = match vk {
+            VK_ESCAPE => {
+                self.cancel();
+                return Captured::Used;
+            }
+            VK_BACK => match Hotkeys::default().key(a) {
+                Some(d) => d,
+                None => return Captured::Used,
+            },
+            k => k,
+        };
+        match self.keys.rebind(a, vk, reserved) {
+            Ok(h) => {
+                self.keys = h;
+                self.cancel();
+                Captured::Bound(a, vk)
+            }
+            Err(why) => {
+                self.refused = Some(why);
+                Captured::Used
+            }
+        }
+    }
+}
+
+static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+
+/// Runs `f` on the keys in use; `None` until the host has installed them.
+pub fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> Option<R> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(f)
+}
+
+pub fn install(keys: Hotkeys, host: &'static [Action]) {
+    *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Live::new(keys, host));
+}
+
+/// The Settings page waits for a key.
+pub fn capturing() -> bool {
+    with_live(|l| l.capture.is_some()).unwrap_or(false)
+}
+
 /// A key for display: the config name, upper-cased for names.
 pub fn pretty_key(vk: u16) -> String {
     let s = format_key(vk);
@@ -274,6 +493,58 @@ mod tests {
 
     fn none(_: u16) -> bool {
         false
+    }
+
+    #[test]
+    fn a_rebound_key_survives_the_config() {
+        for a in Action::ALL {
+            let h = Hotkeys::default().rebind(a, 0x7A, none).unwrap();
+            let (back, w) = Hotkeys::parse(&format!("{} = F9\n{} = {}\n", a.name(), a.name(), format_key(0x7A)), none);
+            assert!(w.is_empty(), "{w:?}");
+            assert_eq!(back, h, "{a:?}");
+        }
+    }
+
+    #[test]
+    fn rebind_refuses_taken_reserved_and_modifier_keys() {
+        let h = Hotkeys::default();
+        assert!(h.rebind(Action::Restore, DEFAULT_HOLD_SAVE_KEY, none).unwrap_err().contains("Quick save"));
+        assert!(h.rebind(Action::Restore, 0x51, |k| k == 0x51).is_err());
+        assert!(h.rebind(Action::Restore, 0xA0, none).is_err());
+        assert!(h.rebind(Action::Compare, DEFAULT_COMPARE_KEY, |_| true).is_ok(), "an action may always have its default");
+    }
+
+    #[test]
+    fn a_host_key_is_shown_and_not_rebound() {
+        let mut l = Live::new(Hotkeys::default(), &Action::IN_HOTKEY_EDITOR);
+        assert_eq!(l.shown(Action::Studio), "Off");
+        l.host_labels = vec!["F5".to_owned()];
+        l.begin(Action::Studio);
+        assert_eq!((l.shown(Action::Studio), l.capture), ("F5".to_owned(), None));
+        assert_eq!(l.shown(Action::Restore), "End");
+    }
+
+    #[test]
+    fn capture_binds_on_release_and_esc_and_backspace_work() {
+        let mut l = Live::new(Hotkeys::default(), &[]);
+        assert_eq!(l.on_key(0x7A, true, none), Captured::Pass);
+        l.begin(Action::Restore);
+        assert_eq!(l.on_key(0x0D, true, none), Captured::Used, "the Enter that opened it repeats");
+        assert_eq!(l.on_key(0x0D, false, none), Captured::Pass);
+        assert_eq!(l.on_key(0x7A, true, none), Captured::Used);
+        assert_eq!(l.keys.restore_key, DEFAULT_RESTORE_KEY);
+        assert_eq!(l.on_key(0x7A, false, none), Captured::Bound(Action::Restore, 0x7A));
+        assert_eq!((l.keys.restore_key, l.capture), (0x7A, None));
+        l.begin(Action::Restore);
+        l.on_key(DEFAULT_HOLD_SAVE_KEY, true, none);
+        l.on_key(DEFAULT_HOLD_SAVE_KEY, false, none);
+        assert!(l.refused.is_some() && l.capture.is_some(), "a refused key keeps waiting");
+        l.on_key(VK_ESCAPE, true, none);
+        l.on_key(VK_ESCAPE, false, none);
+        assert_eq!((l.keys.restore_key, l.capture), (0x7A, None));
+        l.begin(Action::Restore);
+        l.on_key(VK_BACK, true, none);
+        assert_eq!(l.on_key(VK_BACK, false, none), Captured::Bound(Action::Restore, DEFAULT_RESTORE_KEY));
     }
 
     #[test]

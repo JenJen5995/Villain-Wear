@@ -257,6 +257,11 @@ mod pack_hold;
 #[allow(dead_code)]
 #[path = "../../src/pack_hold_logic.rs"]
 mod pack_hold_logic;
+#[path = "../../src/truekeys_compat.rs"]
+mod truekeys_compat;
+#[allow(dead_code)]
+#[path = "../../src/truekeys_compat_logic.rs"]
+mod truekeys_compat_logic;
 #[path = "../../src/mesh_patch.rs"]
 mod mesh_patch;
 #[allow(dead_code)]
@@ -385,6 +390,7 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *
         world_freeze::unload();
         // a parked or standing preview copy is deleted from its own script on the next tick, if one still runs
         preview_copy::unload();
+        truekeys_compat::unload();
     }
     TRUE
 }

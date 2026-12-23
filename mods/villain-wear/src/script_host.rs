@@ -304,6 +304,7 @@ const FEATURES: &[(&str, fn())] = &[
     ("garment_rgb", crate::garment_rgb::tick),
     ("mat_override", crate::mat_override::tick),
     ("face_mesh", crate::face_mesh::tick),
+    ("truekeys_compat", crate::truekeys_compat::tick),
 ];
 
 /// Bit i set: FEATURES[i] is skipped (`script_host_skip = name,name` in villain-wear-render.txt).

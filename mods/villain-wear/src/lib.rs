@@ -147,6 +147,8 @@ mod face_mesh;
 mod perf_throttle_logic;
 mod usability_logic;
 mod bug_report;
+mod truekeys_compat;
+mod truekeys_compat_logic;
 
 /// Windows-only pure checks, run by the Linux test build (the DLL crate's tests do not run on the build host).
 #[cfg(test)]
@@ -526,6 +528,7 @@ impl NativeMod for VillainWearMod {
         item_alias::unload();
         world_freeze::unload();
         preview_copy::unload();
+        truekeys_compat::unload();
         input::hooks::on_close();
         self.host.log(LogLevel::Info, "Villain Wear stopped");
     }
