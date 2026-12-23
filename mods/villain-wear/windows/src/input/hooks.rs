@@ -648,6 +648,77 @@ static OWN_POINTER: cac_input_pure::hostside::OwnPointer = cac_input_pure::hosts
 /// The window's raw mouse has moved the studio pointer at least once (deltas reach the sink).
 static RAW_MOTION_SEEN: AtomicBool = AtomicBool::new(false);
 
+/// Whether the confinement `confine_cursor` applied is ours to lift. While the studio draws its own
+/// pointer the OS cursor must stay inside the game window: left unconfined it keeps travelling past
+/// the canvas edge the drawn pointer clamps at, onto another monitor, and a click there steals
+/// focus (owner report 2026-12-22 on v0.2.21-beta.1: drawn and real cursor apart, real cursor
+/// leaving the game screen).
+static CONFINED_SET: AtomicBool = AtomicBool::new(false);
+
+/// Evidence for whether the OS cursor moves freely while the studio is open: decayed sums of
+/// |mouse deltas| and of |OS cursor movement| in client pixels. Free (the unclip in `on_open`
+/// took, nothing recentres it): the drawn pointer is placed from the OS cursor's absolute
+/// position every frame, so the two can never drift apart. Held (a launcher recentres or clips
+/// it anyway): summed deltas drive the pointer, as before.
+static EVIDENCE_DELTA: AtomicI32 = AtomicI32::new(0);
+static EVIDENCE_ABS: AtomicI32 = AtomicI32::new(0);
+static EVIDENCE_DECAY_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_ABS: [AtomicI32; 2] = [const { AtomicI32::new(i32::MIN) }; 2];
+/// Starts true: the native cursor is exposed first (confinement, arrow and
+/// ShowCursor bumps undo the engine's capture from the mod side), and the
+/// movement evidence demotes to the drawn pointer only if the cursor still
+/// does not move once released.
+static CURSOR_FREE: AtomicBool = AtomicBool::new(true);
+
+/// Keeps the OS cursor inside the game window's client area while the studio is open.
+/// Re-asserted every studio frame (the game or launcher may lift it); released when the window
+/// is not in front, so alt-tabbing away never traps the cursor. `on_close` gives the game's own
+/// clip back, which supersedes this one.
+fn confine_cursor() {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
+    let Some(real) = real!(REAL_CLIP, ClipFn) else { return };
+    let release = |real: ClipFn| {
+        if CONFINED_SET.swap(false, AcqRel) {
+            // SAFETY: ClipCursor(NULL) removes the clip.
+            unsafe { real(std::ptr::null()) };
+        }
+    };
+    let hwnd = GUARD_HWND.load(Acquire);
+    // SAFETY: plain query.
+    if hwnd == 0 || unsafe { GetForegroundWindow() } as usize != hwnd {
+        release(real);
+        return;
+    }
+    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: documented call with a valid out pointer and the game's own window handle.
+    if unsafe { GetClientRect(hwnd as _, &mut rc) } == 0 || rc.right <= rc.left || rc.bottom <= rc.top {
+        return;
+    }
+    let (mut tl, mut br) = (POINT { x: rc.left, y: rc.top }, POINT { x: rc.right, y: rc.bottom });
+    // SAFETY: documented calls with valid in/out points.
+    if unsafe { ClientToScreen(hwnd as _, &mut tl) } == 0 || unsafe { ClientToScreen(hwnd as _, &mut br) } == 0 {
+        return;
+    }
+    let want = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
+    let mut cur = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: documented call with a valid out pointer.
+    if unsafe { GetClipCursor(&mut cur) } != 0
+        && cur.left == want.left
+        && cur.top == want.top
+        && cur.right == want.right
+        && cur.bottom == want.bottom
+    {
+        CONFINED_SET.store(true, Release);
+        return;
+    }
+    // SAFETY: a valid RECT for the call.
+    if unsafe { real(&want) } != 0 {
+        CONFINED_SET.store(true, Release);
+    }
+}
+
 // ---- the own pointer's mouse: a low-level mouse hook on a thread of ours
 //
 // staxx 12-19 (VODKA, Windows): with our own pointer drawn it "still wiggles but no moving around". The native cursor
@@ -778,8 +849,63 @@ fn native_cursor() -> Option<(bool, u32, usize)> {
 /// Next timestamp (ms) we may nudge the game window with WM_SETCURSOR to clear a re-shown native cursor.
 static HIDE_CURSOR_NEXT_MS: AtomicU64 = AtomicU64::new(0);
 
-/// UI thread, every studio frame: while the studio draws its own overlay pointer on Windows, keep the native
-/// OS cursor hidden over the client area so the user never sees two arrows (staxx / 9070xt 12-22).
+/// The stock arrow cursor handle, loaded once (0 = not loaded yet).
+static ARROW_CURSOR: AtomicUsize = AtomicUsize::new(0);
+
+/// The stock Windows arrow, for showing the native cursor as the studio pointer.
+fn arrow_cursor() -> *mut c_void {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{LoadCursorW, IDC_ARROW};
+    let cached = ARROW_CURSOR.load(Acquire);
+    if cached != 0 {
+        return cached as *mut c_void;
+    }
+    // SAFETY: documented call; NULL instance with a stock cursor id.
+    let h = unsafe { LoadCursorW(std::ptr::null_mut(), IDC_ARROW) };
+    if !h.is_null() {
+        ARROW_CURSOR.store(h as usize, Release);
+    }
+    h as *mut c_void
+}
+
+/// UI thread, every studio frame: keep exactly one cursor on screen. When the OS cursor moves
+/// freely it IS the studio pointer (owner request 2026-12-23: use the native Windows mouse and
+/// expose it while the menu is up), so make sure it shows; when a launcher holds it, the studio
+/// draws its own pointer and the native one stays hidden (staxx / 9070xt 12-22).
+fn sync_native_cursor() {
+    if CURSOR_FREE.load(Relaxed) {
+        show_native_cursor();
+    } else {
+        hide_native_cursor();
+    }
+}
+
+/// Nudges the game window with WM_SETCURSOR so the subclass applies the arrow shape, and bumps
+/// the ShowCursor display counter if it is below zero. Bumps are counted in
+/// `CURSOR_SHOW_BUMPS` and given back when the studio closes.
+fn show_native_cursor() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, HTCLIENT, WM_MOUSEMOVE, WM_SETCURSOR};
+    let hwnd = GUARD_HWND.load(Acquire);
+    if hwnd == 0 {
+        return;
+    }
+    let Some((showing, _, _)) = native_cursor() else { return };
+    if showing {
+        return;
+    }
+    let now = now_ms();
+    let next = HIDE_CURSOR_NEXT_MS.load(Relaxed);
+    if now < next {
+        return;
+    }
+    HIDE_CURSOR_NEXT_MS.store(now + 250, Relaxed);
+    // The ShowCursor display counter belongs to the game window's thread
+    // queue, where the engine drove it negative capturing the cursor, so
+    // the bumps that undo it must run there too: nudge WM_SETCURSOR and
+    // let the subclass handler do them (it also sets the arrow shape).
+    // SAFETY: a plain message with no pointers, to the game window our procedure is subclassed on.
+    unsafe { PostMessageW(hwnd as _, WM_SETCURSOR, hwnd, ((WM_MOUSEMOVE << 16) | HTCLIENT) as isize) };
+}
+
 fn hide_native_cursor() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, HTCLIENT, WM_MOUSEMOVE, WM_SETCURSOR};
     let hwnd = GUARD_HWND.load(Acquire);
@@ -825,12 +951,13 @@ pub fn draw_own_pointer() -> bool {
             CURSOR_NUDGE.posted()
         ));
     }
-    // The pointer is always drawn on Windows while the studio is open (owner 12-19, testers on VODKA 0.8.1 with frame
-    // generation off saw no cursor in beta.3): the native state cannot prove a cursor is visible (a blank shape still
-    // reads as showing), and a second arrow on top of a visible native one is the lesser fault. `drawn` only says
-    // where the pointer's moves come from (the held native cursor, or raw motion once it stays hidden).
+    // When the OS cursor demonstrably moves freely it is the pointer: expose the native Windows
+    // cursor and draw none of our own (owner request 2026-12-23). Until the evidence settles, and
+    // whenever a launcher holds the cursor, draw our own as before (owner 12-19: testers on
+    // VODKA 0.8.1 with frame generation off saw no cursor in beta.3, so a drawn pointer is the
+    // safe default and the native one takes over only once it is proven to move).
     let _ = drawn;
-    true
+    !CURSOR_FREE.load(Relaxed)
 }
 
 /// UI thread, every studio frame: logs the cursor decision once per opening, so one tester log is conclusive.
@@ -860,10 +987,10 @@ pub fn report_cursor(pos: Option<(f32, f32)>, canvas: (f32, f32), target: Option
     let source = match POINTER_SOURCE.load(Relaxed) {
         1 => "window raw input",
         2 => "low-level mouse hook",
-        _ => "held native cursor position",
+        _ => "native cursor position",
     };
     crate::log(&format!(
-        "input: cursor decision: native {} (flags={:#x} shape={:#x}), own pointer drawn=yes, hidden-state engaged={}, source={source} (hook moves {}, raw moves {}), pointer {}, window {win}, canvas {}x{}, back buffer {}",
+        "input: cursor decision: native {} (flags={:#x} shape={:#x}), own pointer drawn={}, native-is-pointer={}, hidden-state engaged={}, source={source} (hook moves {}, raw moves {}), pointer {}, window {win}, canvas {}x{}, back buffer {}",
         match native {
             Some((true, ..)) => "visible",
             Some(_) => "hidden",
@@ -871,6 +998,8 @@ pub fn report_cursor(pos: Option<(f32, f32)>, canvas: (f32, f32), target: Option
         },
         native.map_or(0, |n| n.1),
         native.map_or(0, |n| n.2),
+        !CURSOR_FREE.load(Relaxed),
+        CURSOR_FREE.load(Relaxed),
         OWN_POINTER.drawn(),
         LL_MOVES.load(Relaxed),
         RAW_MOVES.load(Relaxed),
@@ -884,6 +1013,15 @@ pub fn report_cursor(pos: Option<(f32, f32)>, canvas: (f32, f32), target: Option
 unsafe extern "system" fn h_show_cursor(show: i32) -> i32 {
     let Some(real) = real!(REAL_SHOWCURSOR, ShowCursorFn) else { return 0 };
     SEEN_SHOWCURSOR.fetch_add(1, Relaxed);
+    // While the studio is open the mod owns cursor visibility (exposed as
+    // the pointer, or hidden under the drawn one): swallow the game's
+    // toggles so its capture state machine cannot re-hide or unbalance the
+    // display counter our bumps are counted against. The return values
+    // keep the engine's `while ShowCursor(0) >= 0 {}` capture loop and
+    // `while ShowCursor(1) < 0 {}` release loop terminating at once.
+    if ctx().is_some_and(|(focus, _)| focus.owner(now_ms()) == cac_render::Owner::Studio) {
+        return if show == 0 { -1 } else { 0 };
+    }
     unsafe { real(show) }
 }
 
@@ -911,9 +1049,16 @@ unsafe extern "system" fn h_clip_cursor(rect: *const RECT) -> i32 {
             store_clip(&r);
         }
     }));
-    if v == Verdict::Unclip {
+    if focus.owner(now_ms()) == cac_render::Owner::Studio {
+        // While the studio is open the OS cursor stays confined to the game window (see
+        // `confine_cursor`): applying the game's clip, or its ClipCursor(NULL), would lift the
+        // confinement between UI frames and let the cursor escape onto another monitor in
+        // borderless fullscreen (owner report 2026-12-23). The game's ask is remembered above
+        // and given back by `on_close`.
         hide(H_CLIP);
-        return unsafe { real(std::ptr::null()) };
+        let _ = v;
+        confine_cursor();
+        return 1;
     }
     unsafe { real(rect) }
 }
@@ -927,7 +1072,7 @@ fn store_clip(r: &RECT) {
 }
 
 /// Called by the worker right AFTER `focus.open` succeeded: remembers the clip the game has in force (if it
-/// never told us) and lifts it so the OS cursor is free; drops anything pending in the sink.
+/// never told us) and confines the OS cursor to the game window; drops anything pending in the sink.
 pub fn on_open() {
     // run 38: another mod's import hook had cut ours out of the chain; put them back in front before the studio
     // relies on them (the game's GetAsyncKeyState mouse-button reads are what must read "up" now)
@@ -948,6 +1093,14 @@ pub fn on_open() {
     CURSOR_SAID.store(false, Relaxed);
     CURSOR_REPORTED.store(false, Relaxed);
     CURSOR_REPORT_T0.store(0, Relaxed);
+    EVIDENCE_DELTA.store(0, Relaxed);
+    EVIDENCE_ABS.store(0, Relaxed);
+    EVIDENCE_DECAY_MS.store(0, Relaxed);
+    LAST_ABS[0].store(i32::MIN, Relaxed);
+    LAST_ABS[1].store(i32::MIN, Relaxed);
+    // CURSOR_FREE deliberately survives the opening: a setup proven free last time starts in
+    // native-cursor mode at once, and the evidence above flips it back within a few moves if a
+    // launcher is holding the cursor this time.
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, HTCLIENT, WM_MOUSEMOVE, WM_SETCURSOR};
         let hwnd = GUARD_HWND.load(Acquire);
@@ -967,16 +1120,18 @@ pub fn on_open() {
                 store_clip(&r);
             }
         }
-        if let Some(real) = real!(REAL_CLIP, ClipFn) {
-            // SAFETY: ClipCursor(NULL) removes the clip.
-            unsafe { real(std::ptr::null()) };
-        }
     }));
+    // Not unclipped outright: the OS cursor is confined to the game window instead, so it cannot
+    // wander onto another monitor while the drawn pointer is clamped to the canvas. Re-asserted
+    // every frame in `drain_into_pointer`; `on_close` restores the game's clip remembered above.
+    confine_cursor();
 }
 
 /// Called by the worker right AFTER `focus.close`: re-applies once the last clip rect the game asked for, so
 /// mouse look resumes cleanly. SetCursorPos needs nothing: the game's own recentring resumes by itself.
 pub fn on_close() {
+    // the game's clip restored below supersedes our confinement; it is no longer ours to lift
+    CONFINED_SET.store(false, Release);
     if MOUSE_BLOCK.set(false) {
         crate::probe_live::emit_ext("mouse_block", &[("state", "off".into())]);
     }
@@ -998,13 +1153,25 @@ pub fn on_close() {
         }
     }));
     let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(real) = real!(REAL_CLIP, ClipFn) else { return };
         if CLIP_SET.load(Acquire) == 0 {
+            // The game had no clip of its own: lift our confinement outright,
+            // or it would outlive the studio into gameplay.
+            // SAFETY: ClipCursor(NULL) removes the clip.
+            unsafe { real(std::ptr::null()) };
             return;
         }
         let r = RECT { left: CLIP[0].load(Relaxed), top: CLIP[1].load(Relaxed), right: CLIP[2].load(Relaxed), bottom: CLIP[3].load(Relaxed) };
-        if let Some(real) = real!(REAL_CLIP, ClipFn) {
-            // SAFETY: a valid RECT for the call.
-            unsafe { real(&r) };
+        // SAFETY: a valid RECT for the call.
+        unsafe { real(&r) };
+        // A capture pin (the engine's 1x1 centre lock) is restored with the
+        // cursor wherever the studio left it: put it back inside the pin,
+        // or the first mouse move teleports it there.
+        if r.right - r.left <= 2 && r.bottom - r.top <= 2 {
+            if let Some(set_pos) = real!(REAL_SETCURSORPOS, SetCursorPosFn) {
+                // SAFETY: documented call with plain coordinates.
+                unsafe { set_pos((r.left + r.right) / 2, (r.top + r.bottom) / 2) };
+            }
         }
     }));
 }
@@ -1076,8 +1243,29 @@ unsafe extern "system" fn h_window_proc(hwnd: *mut c_void, msg: u32, wp: usize, 
         if open {
             use windows_sys::Win32::UI::WindowsAndMessaging::SetCursor;
             SETCURSOR_SEEN.fetch_add(1, Relaxed);
-            // SAFETY: NULL hides the cursor over this client area without altering ShowCursor count.
-            unsafe { SetCursor(std::ptr::null_mut()) };
+            if CURSOR_FREE.load(Relaxed) {
+                // The native cursor is the studio pointer. Undo the engine's
+                // capture hide on this thread, where its display counter
+                // lives, and give the cursor the stock arrow shape. Bumps
+                // are counted and given back when the studio closes.
+                if !native_cursor().is_some_and(|n| n.0) {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::ShowCursor;
+                    let show_fn: ShowCursorFn = real!(REAL_SHOWCURSOR, ShowCursorFn).unwrap_or(ShowCursor);
+                    for _ in 0..32 {
+                        // SAFETY: documented call; returns the previous display counter.
+                        let prev = unsafe { show_fn(1) };
+                        CURSOR_SHOW_BUMPS.fetch_add(1, Relaxed);
+                        if prev >= 0 {
+                            break;
+                        }
+                    }
+                }
+                // SAFETY: a stock cursor handle from LoadCursorW.
+                unsafe { SetCursor(arrow_cursor() as _) };
+            } else {
+                // SAFETY: NULL hides the cursor over this client area without altering ShowCursor count.
+                unsafe { SetCursor(std::ptr::null_mut()) };
+            }
             return 1;
         } else {
             CURSOR_ENSURED.store(false, Release);
@@ -1474,8 +1662,9 @@ pub fn stats_line() -> String {
 
 /// Drains the sink into the studio's pointer (call once per UI frame while open). Keys are read by the UI
 /// itself with `sink.pop_key()`.
-/// The system cursor in the guarded game window, as fractions of its client area; None without a window or a reading.
-fn cursor_in_window() -> Option<(f32, f32)> {
+/// The system cursor in the guarded game window: (x, y) in client pixels and the client size;
+/// None without a window or a reading. The position may sit outside the client area.
+fn cursor_client() -> Option<(i32, i32, i32, i32)> {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
@@ -1487,15 +1676,15 @@ fn cursor_in_window() -> Option<(f32, f32)> {
     let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: documented calls with valid out pointers and the game's own window handle.
     let ok = unsafe { GetCursorPos(&mut pt) != 0 && ScreenToClient(hwnd as _, &mut pt) != 0 && GetClientRect(hwnd as _, &mut rc) != 0 };
-    let (w, h) = ((rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32);
-    (ok && w > 0.0 && h > 0.0).then(|| (pt.x as f32 / w, pt.y as f32 / h))
+    let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
+    (ok && w > 0 && h > 0).then_some((pt.x, pt.y, w, h))
 }
 
 pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer) {
     use cac_input_pure::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
     use cac_render::cursor::Button;
     let d = sink.drain();
-    hide_native_cursor();
+    sync_native_cursor();
     // the system cursor's place in the game window when it can be read; summed deltas only as the fallback. While the
     // native cursor stays hidden its place is held (staxx 12-19 with our own pointer: it "barely wiggles"), so the
     // window's raw mouse moves our pointer once any have come in
@@ -1527,10 +1716,43 @@ pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer)
     };
     let (mx, my) = if by_hook { (lx, ly) } else { (d.dx, d.dy) };
     let by_raw = by_hook || RAW_MOTION_SEEN.load(Relaxed);
-    match (by_raw, cursor_in_window()) {
-        (false, Some((fx, fy))) => {
+    // the OS cursor stays inside the game window while the studio is open, whoever lifted the clip
+    confine_cursor();
+    let abs = cursor_client();
+    let abs_moved = match abs {
+        Some((x, y, _, _)) => {
+            let (lx, ly) = (LAST_ABS[0].swap(x, Relaxed), LAST_ABS[1].swap(y, Relaxed));
+            if lx == i32::MIN { 0 } else { (x - lx).abs() + (y - ly).abs() }
+        }
+        None => 0,
+    };
+    // decay the evidence a few times a second, so a mid-session change flips the verdict
+    let now = now_ms();
+    if now.saturating_sub(EVIDENCE_DECAY_MS.load(Relaxed)) >= 250 {
+        EVIDENCE_DECAY_MS.store(now, Relaxed);
+        let _ = EVIDENCE_DELTA.try_update(Relaxed, Relaxed, |v| Some(v / 2));
+        let _ = EVIDENCE_ABS.try_update(Relaxed, Relaxed, |v| Some(v / 2));
+    }
+    let delta_mag = mx.saturating_abs() + my.saturating_abs();
+    let ev_delta = EVIDENCE_DELTA.fetch_add(delta_mag, Relaxed) + delta_mag;
+    let ev_abs = EVIDENCE_ABS.fetch_add(abs_moved, Relaxed) + abs_moved;
+    if ev_abs >= 24 && ev_abs * 2 >= ev_delta {
+        if !CURSOR_FREE.swap(true, Relaxed) {
+            HIDE_CURSOR_NEXT_MS.store(0, Relaxed);
+        }
+    } else if ev_delta >= 16 && ev_abs * 4 < ev_delta {
+        if CURSOR_FREE.swap(false, Relaxed) {
+            HIDE_CURSOR_NEXT_MS.store(0, Relaxed);
+        }
+    }
+    // Free OS cursor: place the drawn pointer from its absolute position, so the two line up by
+    // construction (summed deltas drifted apart from it, and past the canvas edge the OS cursor
+    // kept travelling onto another monitor). Held OS cursor: deltas drive, as before. Before any
+    // raw motion the absolute place stands either way, as before.
+    match abs {
+        Some((x, y, w, h)) if CURSOR_FREE.load(Relaxed) || !by_raw => {
             POINTER_SOURCE.store(0, Relaxed);
-            p.place(fx, fy)
+            p.place(x as f32 / w as f32, y as f32 / h as f32)
         }
         _ => {
             POINTER_SOURCE.store(if by_hook { 2 } else { 1 }, Relaxed);

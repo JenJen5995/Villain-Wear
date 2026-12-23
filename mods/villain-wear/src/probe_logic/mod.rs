@@ -328,6 +328,8 @@ pub struct Takeover {
     pick_style: Option<(u32, u32)>,
     /// Hair items that have the hidden hat variant (`villain-wear-styles.tsv`; `set_hat_hair`). None = no table.
     hat_hair: Option<HatHairFn>,
+    /// Game-accurate headwear hair variant resolver (`hathairalt`, `helmethairalt`, `maskhairalt`, `hairhidden`).
+    headwear_hair: Option<HeadwearHairFn>,
     /// The card capture's next item whose look was last handed to the dress link to load ahead (`TAKEOVER_PREFETCH`).
     prefetched: Option<u32>,
     /// Whether the last posted look was a parlor look (`parlor_on`): a change re-shows the current pick once.
@@ -383,6 +385,9 @@ pub static TAKEOVER_PREFETCH: std::sync::atomic::AtomicU32 = std::sync::atomic::
 
 /// Whether a hair item has the hidden hat variant (`Takeover::set_hat_hair`).
 pub type HatHairFn = Box<dyn Fn(u32) -> bool + Send>;
+
+/// Resolves a hair item's game-accurate headwear variant for a given `HeadwearKind` (`Takeover::set_headwear_hair`).
+pub type HeadwearHairFn = Box<dyn Fn(u32, cac_core::styles::HeadwearKind) -> Option<u32> + Send>;
 
 /// One displaced-pieces entry: (kept item, pieces it replaced, their variants).
 pub type DisplacedEntry = (u32, Vec<u32>, Vec<(u32, u32)>);

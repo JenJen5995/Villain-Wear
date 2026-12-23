@@ -351,6 +351,13 @@ struct Swap {
     pending_combat: Option<CombatSnap>,
     /// Saved original stats of borrowed NPCs so `let_go()` restores them cleanly.
     borrowed_own: Vec<(H, OwnStats)>,
+    /// Per-lead remembered EntitySwap model keys (`[0]` Lucia, `[1]` Jason; 0 = none), so civilian/secondary NPC
+    /// swaps survive switching to the other protagonist and back (user report 2026-12-23).
+    lead_models: [u64; 2],
+    /// When a character-switch input auto-reverted this lead, wait until control leaves that lead before re-applying.
+    reapply_wait_leave: Option<usize>,
+    /// Settle timestamp (ms) before re-applying a remembered lead model after returning to that protagonist.
+    reapply_since: u64,
     /// ms when the current change was asked (swap_asked -> swap_done timing).
     t0: u64,
 }
@@ -384,6 +391,9 @@ impl Swap {
             back_max_hp: 0,
             pending_combat: None,
             borrowed_own: Vec::new(),
+            lead_models: [0, 0],
+            reapply_wait_leave: None,
+            reapply_since: 0,
             t0: 0,
         }
     }
@@ -1566,6 +1576,11 @@ pub fn tick() {
     static LOADING: AtomicBool = AtomicBool::new(false);
     if crate::vise_link::save_loading(crate::preview_copy::base()) {
         if !LOADING.swap(true, Relaxed) {
+            if let Ok(mut s) = STATE.try_lock() {
+                s.lead_models = [0, 0];
+                s.reapply_wait_leave = None;
+                s.reapply_since = 0;
+            }
             next_body_at_load();
         }
         return;
@@ -1620,7 +1635,12 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
                     return;
                 }
             }
-            let Some(a) = ASK.lock().ok().and_then(|mut q| q.take()) else { return };
+            let Some(a) = ASK.lock().ok().and_then(|mut q| q.take()) else {
+                if in_owner && s.ours == (0, 0) && s.parked == (0, 0) && s.lead_models != [0, 0] {
+                    resume_lead_model(s, now);
+                }
+                return;
+            };
             let Some(me) = player() else {
                 answer(matches!(a, Ask::SwitchBack), false, "No player character right now.");
                 return;
@@ -1667,6 +1687,11 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
                 }
                 Ask::SwitchBack => {
                     next_body(None); // back to the lead (or another character chosen): nothing kept for the next load
+                    if let Some(idx) = lead_index(s.original_lead).or_else(|| lead_index(lead_of_char_or_model(char_of(me), model_of(me)).0)) {
+                        s.lead_models[idx] = 0;
+                    }
+                    s.reapply_wait_leave = None;
+                    s.reapply_since = 0;
                     if s.ours == (0, 0) {
                         answer(true, false, "Already your own character.");
                         return;
@@ -1683,6 +1708,11 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
                         return;
                     }
                     if s.ours != (0, 0) && exists(s.original) && model_of(s.original) == key {
+                        if let Some(idx) = lead_index(s.original_lead) {
+                            s.lead_models[idx] = 0;
+                        }
+                        s.reapply_wait_leave = None;
+                        s.reapply_since = 0;
                         if let Some(why) = swap_blocked(me, false) {
                             answer(true, false, &format!("Cannot switch back right now ({}).", why.replace('_', " ")));
                             return;
@@ -1877,6 +1907,13 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
             s.st = St::Idle;
             BUSY.store(false, Relaxed);
             let np_model = model_of(np);
+            if let Some(idx) = lead_index(s.original_lead) {
+                if np_model != 0 {
+                    s.lead_models[idx] = np_model;
+                    s.reapply_wait_leave = None;
+                    s.reapply_since = 0;
+                }
+            }
             crate::eye_colour::on_player_model_changed(np_model);
             crate::addon_host::panels_on_player_model_changed(np_model);
             note_with("timing", || format!("asked_to_done_ms={}", now.saturating_sub(s.t0)));
@@ -2063,10 +2100,100 @@ fn abort_back(s: &mut Swap, msg: &str) {
 fn fail(s: &mut Swap, key: u64, msg: &str) {
     if key != 0 {
         let _ = invoke(nat::SET_MODEL_AS_NO_LONGER_NEEDED, &[key]);
+        for m in &mut s.lead_models {
+            if *m == key {
+                *m = 0;
+            }
+        }
     }
+    s.reapply_since = 0;
     s.st = St::Idle;
     BUSY.store(false, Relaxed);
     answer(false, false, msg);
+}
+
+fn lead_index(g: Option<cac_core::Gender>) -> Option<usize> {
+    match g {
+        Some(cac_core::Gender::Female) => Some(0),
+        Some(cac_core::Gender::Male) => Some(1),
+        _ => None,
+    }
+}
+
+/// Pure state step for re-applying a per-lead remembered EntitySwap model after returning to that protagonist.
+/// Returns `Some(key)` once `cur_lead` has a remembered model, has left any `wait_leave` lead, is not blocked,
+/// and has settled for `LEAD_REAPPLY_SETTLE_MS`.
+const LEAD_REAPPLY_SETTLE_MS: u64 = 1_500;
+
+pub(crate) fn lead_reapply_step(
+    lead_models: &[u64; 2],
+    wait_leave: &mut Option<usize>,
+    since: &mut u64,
+    cur_lead: Option<usize>,
+    blocked: bool,
+    now: u64,
+) -> Option<u64> {
+    let Some(idx) = cur_lead else {
+        *since = 0;
+        return None;
+    };
+    if *wait_leave == Some(idx) {
+        *since = 0;
+        return None;
+    }
+    if wait_leave.is_some() {
+        *wait_leave = None;
+    }
+    let key = lead_models[idx];
+    if key == 0 || blocked {
+        *since = 0;
+        return None;
+    }
+    if *since == 0 {
+        *since = now.max(1);
+        return None;
+    }
+    if now.saturating_sub(*since) >= LEAD_REAPPLY_SETTLE_MS {
+        *since = 0;
+        return Some(key);
+    }
+    None
+}
+
+/// When idle as a story protagonist whose remembered civilian/EntitySwap model is set, re-applies that model
+/// once the protagonist switch settles.
+fn resume_lead_model(s: &mut Swap, now: u64) {
+    let Some(me) = player() else {
+        s.reapply_since = 0;
+        return;
+    };
+    let cur_lead = lead_index(lead_of_char_or_model(char_of(me), model_of(me)).0);
+    if let Some(idx) = cur_lead {
+        // If Protagonist Swap was explicitly set for this lead in the meantime, pswap wins.
+        if crate::PROTAG_SWAP_LOADED.load(Relaxed) && crate::pswap::settings::character(idx).key != 0 {
+            s.lead_models[idx] = 0;
+            s.reapply_since = 0;
+            return;
+        }
+    }
+    let blocked = crate::preview_copy::WANT.load(Relaxed) || swap_blocked(me, true).is_some();
+    let Some(key) = lead_reapply_step(&s.lead_models, &mut s.reapply_wait_leave, &mut s.reapply_since, cur_lead, blocked, now) else {
+        return;
+    };
+    if model_of(me) == key {
+        return;
+    }
+    if !b(invoke(nat::IS_MODEL_A_PED, &[key])) {
+        if let Some(idx) = cur_lead {
+            s.lead_models[idx] = 0;
+        }
+        return;
+    }
+    let _ = invoke(nat::REQUEST_MODEL, &[key, 0]);
+    BUSY.store(true, Relaxed);
+    s.t0 = now;
+    s.st = St::Loading { key, since: now };
+    note_with("reapply_lead", || format!("lead={cur_lead:?} model={key:#x}"));
 }
 
 /// While another ped is played: re-show it for 2 s, keep the story character hidden 25 m below, auto-revert on
@@ -2161,6 +2288,8 @@ fn follow(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
         s.switch_at = 0;
     } else if s.switch_at != 0 && now.saturating_sub(s.switch_at) >= SWITCH_CONFIRM_MS {
         s.switch_at = 0;
+        s.reapply_wait_leave = lead_index(s.original_lead);
+        s.reapply_since = 0;
         begin_back(s, now, false);
         note("auto_revert", "character switch input pressed");
         return;
@@ -2294,5 +2423,29 @@ mod tests {
 
         assert!(!back_timed_out(1_000, 1_000 + BACK_TIMEOUT_MS));
         assert!(back_timed_out(1_000, 1_000 + BACK_TIMEOUT_MS + 1));
+    }
+
+    #[test]
+    fn lead_reapply_waits_for_switch_away_and_settle() {
+        let models = [0, 0xCAFE_BABE];
+        let mut wait_leave = Some(1);
+        let mut since = 0;
+        // Still on Jason (1) right after auto-revert: must NOT re-apply yet
+        assert_eq!(lead_reapply_step(&models, &mut wait_leave, &mut since, Some(1), false, 1_000), None);
+        assert_eq!(wait_leave, Some(1));
+        assert_eq!(since, 0);
+        // Switched to Lucia (0): clears wait_leave; Lucia has no remembered model
+        assert_eq!(lead_reapply_step(&models, &mut wait_leave, &mut since, Some(0), false, 2_000), None);
+        assert_eq!(wait_leave, None);
+        // Switched back to Jason (1) while still blocked: resets settle
+        assert_eq!(lead_reapply_step(&models, &mut wait_leave, &mut since, Some(1), true, 3_000), None);
+        assert_eq!(since, 0);
+        // Unblocked: starts settle timer
+        assert_eq!(lead_reapply_step(&models, &mut wait_leave, &mut since, Some(1), false, 4_000), None);
+        assert_eq!(since, 4_000);
+        assert_eq!(lead_reapply_step(&models, &mut wait_leave, &mut since, Some(1), false, 4_000 + LEAD_REAPPLY_SETTLE_MS - 1), None);
+        // Settle elapsed: triggers re-apply
+        assert_eq!(lead_reapply_step(&models, &mut wait_leave, &mut since, Some(1), false, 4_000 + LEAD_REAPPLY_SETTLE_MS), Some(0xCAFE_BABE));
+        assert_eq!(since, 0);
     }
 }

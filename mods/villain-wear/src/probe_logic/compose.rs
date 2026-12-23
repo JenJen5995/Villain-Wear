@@ -164,7 +164,12 @@ pub fn with_vars_over(look: &[u32], over: &[(u32, u32)], player: &[(u32, u32)]) 
         .map(|i| {
             let given = over.iter().find(|(h, v)| h == i && *v != 0);
             let unhidden = given.is_some_and(|(_, v)| *v == HAIR_UNHIDDEN);
-            let given = given.filter(|_| !unhidden).or_else(|| player.iter().find(|(h, _)| h == i).filter(|(_, v)| *v != 0 && !(unhidden && *v == HAT_HAIR_VAR)));
+            let given = given.filter(|_| !unhidden).or_else(|| {
+                player
+                    .iter()
+                    .find(|(h, _)| h == i)
+                    .filter(|(_, v)| *v != 0 && !(unhidden && cac_core::styles::is_headwear_hair_var(*v)))
+            });
             match given {
                 Some((_, v)) => {
                     known += 1;
@@ -190,17 +195,43 @@ pub use cac_core::styles::HAT_HAIR_VAR;
 /// headwear, `HAIR_UNHIDDEN` for those hair items, so a player's hat hair never outlives the hat. Pieces not in the
 /// look are left out.
 pub fn look_style_vars(look: &[u32], preview: Option<(u32, u32)>, rest: &[(u32, u32)], cat: &mut dyn FnMut(u32) -> Option<String>, has_hat_hair: &dyn Fn(u32) -> bool) -> Vec<(u32, u32)> {
-    let (hat, hair) = cac_core::styles::hat_hair(look, cat, has_hat_hair);
-    let mut out: Vec<(u32, u32)> = Vec::with_capacity(rest.len() + hair.len() + 1);
-    if hat {
-        out.extend(hair.iter().map(|h| (*h, HAT_HAIR_VAR)));
-    }
+    look_style_vars_for(look, preview, rest, cat, &|item, hw| match hw {
+        cac_core::styles::HeadwearKind::FullMask | cac_core::styles::HeadwearKind::Helmet => {
+            has_hat_hair(item).then_some(HAT_HAIR_VAR)
+        }
+        _ => None,
+    })
+}
+
+/// Game-accurate headwear hair adaptation (`hathairalt`, `helmethairalt`, `maskhairalt`, `hairhidden`):
+/// - Each hairstyle in `look` that has a dedicated variant for the worn `HeadwearKind` gets that variant.
+/// - Hairstyles with no variant for the worn headwear (e.g. short hair under a cap) get `HAIR_UNHIDDEN` so a
+///   previous helmet/mask's hidden variant never sticks.
+/// - Without headwear, all automatic headwear hair variants are filtered out of `rest` and `HAIR_UNHIDDEN` restores
+///   the hair's normal variant.
+pub fn look_style_vars_for(
+    look: &[u32],
+    preview: Option<(u32, u32)>,
+    rest: &[(u32, u32)],
+    cat: &mut dyn FnMut(u32) -> Option<String>,
+    resolve: &dyn Fn(u32, cac_core::styles::HeadwearKind) -> Option<u32>,
+) -> Vec<(u32, u32)> {
+    let (hw, hw_pairs, all_hair) = cac_core::styles::headwear_hair(look, cat, resolve);
+    let mut out: Vec<(u32, u32)> = Vec::with_capacity(rest.len() + all_hair.len() + 1);
+    out.extend(hw_pairs.iter().copied());
     if let Some((i, v)) = preview.filter(|(i, v)| *v != 0 && look.contains(i)) {
         out.push((i, v));
     }
-    out.extend(rest.iter().copied().filter(|(i, v)| look.contains(i) && (hat || *v != HAT_HAIR_VAR)));
-    if !hat {
-        out.extend(hair.iter().map(|h| (*h, HAIR_UNHIDDEN)));
+    let has_hw = hw != cac_core::styles::HeadwearKind::None;
+    out.extend(
+        rest.iter()
+            .copied()
+            .filter(|(i, v)| look.contains(i) && (has_hw || !cac_core::styles::is_headwear_hair_var(*v))),
+    );
+    for h in all_hair {
+        if !hw_pairs.iter().any(|(i, _)| *i == h) {
+            out.push((h, HAIR_UNHIDDEN));
+        }
     }
     out
 }

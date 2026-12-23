@@ -181,7 +181,7 @@ mod platform;
 #[path = "../../src/data_files.rs"]
 mod data_files;
 pub(crate) use data_files::{
-    add_heights, append_beside, catalog, catalog_category, cfg_text, has_hat_hair, log, no_default_var,
+    add_heights, append_beside, catalog, catalog_category, cfg_text, has_hat_hair, headwear_hair_var, log, no_default_var,
     protag_swap_body_theirs, protag_swap_dress, read_beside, read_data_or_builtin, write_beside_atomic, CATALOG,
     PEOPLE_PIECES, PROTAG_SWAP_LOADED, STORY_CAST,
 };

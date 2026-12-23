@@ -375,6 +375,7 @@ pub fn configure(base: usize, cfg_text: &str, frame_hook_on: bool) {
                 t.set_catalog(Box::new(crate::catalog_category));
                 t.set_auto_hide(cfg.auto_hide);
                 t.set_hat_hair(Box::new(crate::has_hat_hair)); // villain-wear-styles.tsv (findings/CS-wear-styles.md)
+                t.set_headwear_hair(Box::new(crate::headwear_hair_var));
                 t.set_place(Box::new(crate::parlor::place_word)); // the Mandy parlor copy's bikini piece over a tattoo
                 takeover = Some(t);
             }

@@ -670,10 +670,21 @@ fn add_item_req(item: u32, parent: [u64; 2], slot: u32) -> AddItemReq {
     r
 }
 
+/// Whether `item` is a hair/beard metaped item (barber/appearance slot, never a clothing `WARDROBE_ITEM` entry).
+fn is_hair_item(item: u32) -> bool {
+    item_cat(item).is_some_and(crate::appearance_logic::is_hair)
+}
+
+/// Whether `item` belongs to the clothing wardrobe catalog (excludes hair/beard barber items so changing clothes
+/// never unlocks, equips, or unequips hair inside `WARDROBE_ITEM`).
+fn in_wardrobe_catalog(item: u32) -> bool {
+    in_catalog(item) && !is_hair_item(item)
+}
+
 /// Whether Wear may add `item` to a save: a stock game item, not one of Villain Wear's or an add-on's (a save loaded
 /// without them must not hold items the game does not know).
 fn is_vanilla_safe(item: u32) -> bool {
-    in_catalog(item) && !crate::add_items_logic::is_added(item) && !crate::add_items_logic::is_garment_item(item) && !cac_core::addon::is_protected_item(item)
+    in_wardrobe_catalog(item) && !crate::add_items_logic::is_added(item) && !crate::add_items_logic::is_garment_item(item) && !cac_core::addon::is_protected_item(item)
 }
 
 /// An item's metaped category (+0x18 of its record), None when the table does not have it.
@@ -1011,7 +1022,7 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
     let shown = if source == "undress" { look.clone() } else { crate::coll_dress::covered(&look) };
     let mut job = Job { me, who, whom, name, look: shown, inv, male, before: Vec::new(), plan: None, calls: Vec::new(), call_failed: Vec::new(), live_only: Vec::new(), restore: source == "start_outfit", from_live: source == "live_worn", base_vars, eye_wait_since: None, step: Step::Live, pairs: Vec::new(), strict, undo_refused: None, plan_look: look.clone(), unlock: Vec::new(), spot: None };
     match wardrobe {
-        Ok((items, spot)) => match wl::plan_with(&items, &look, &in_catalog, source == "undress") {
+        Ok((items, spot)) => match wl::plan_with(&items, &look, &in_wardrobe_catalog, source == "undress") {
             Ok(p) => {
                 emit(
                     "player_wear_plan",
@@ -1158,7 +1169,7 @@ fn step(j: &mut Job, now: u64) -> Option<bool> {
                     }
                 }
             }
-            match wl::plan(&j.before, &j.plan_look, &in_catalog) {
+            match wl::plan(&j.before, &j.plan_look, &in_wardrobe_catalog) {
                 Ok(p) => {
                     emit("player_wear_unlocked", &[("asked", j.unlock.len().to_string()), ("added", added.to_string()), ("not_owned", p.not_owned.len().to_string())]);
                     j.calls = p.off.iter().map(|&i| (i, false)).chain(p.on.iter().map(|&i| (i, true))).collect();
@@ -1277,13 +1288,22 @@ fn live_begin(j: &mut Job, now: u64) -> Option<bool> {
         }
     }
     let look = wl::live_look(&j.look);
-    let player_pairs = match capture(j.who) {
+    let mut player_pairs = match capture(j.who) {
         Ok(p) => p,
         Err(e) => {
             emit("player_wear_live_failed", &[("why", pl::clean(&e))]);
             return Some(finish(j, false));
         }
     };
+    // Merge appearance-collection pairs (head, skin, hair, beard) as fallback so hair/beard items always keep
+    // their exact live ped variant instead of falling back to DEFAULT_PACK when absent from the outfit collection.
+    if let Ok(app_pairs) = capture_appearance(j.who) {
+        for (item, var) in app_pairs {
+            if var != 0 && !player_pairs.iter().any(|(i, _)| *i == item) {
+                player_pairs.push((item, var));
+            }
+        }
+    }
     if player_pairs.is_empty() {
         // without the player's variants every piece would take its default colour: the live look is skipped
         emit("player_wear_live_skipped", &[("why", "player variants unreadable".into())]);

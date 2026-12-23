@@ -57,6 +57,10 @@ pub(crate) fn has_hat_hair(item: u32) -> bool {
     catalog().is_some_and(|c| c.styles().has_hat_hair(item))
 }
 
+pub(crate) fn headwear_hair_var(item: u32, hw: cac_core::styles::HeadwearKind) -> Option<u32> {
+    catalog().and_then(|c| c.styles().headwear_hair_var(item, hw))
+}
+
 pub(crate) fn read_small(path: &Path, max: u64) -> Result<String, String> {
     let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if len > max {

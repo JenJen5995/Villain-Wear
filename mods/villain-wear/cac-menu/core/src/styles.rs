@@ -19,8 +19,29 @@ use crate::fasthash::{FastMap, FastSet};
 use crate::catalog::{ParseError, MAX_ITEMS, MAX_LINE};
 use crate::outfit::DEFAULT_PACK;
 
-/// Hair (and beard) under headwear: drawable `scextrahiddenpoly_fr1_001_regular_ws00_full` (findings/CS-wear-styles.md).
+/// Hair (and beard) completely hidden (`joaat("hairhidden")`): drawable `scextrahiddenpoly_fr1_001_regular_ws00_full`.
 pub const HAT_HAIR_VAR: u32 = 0x612d_31ea;
+/// Hair adapted under a hat or cap (`joaat("hathairalt")`): non-hidden tucked/squashed hair mesh.
+pub const HATHAIR_ALT_VAR: u32 = 0x93be_327e;
+/// Hair adapted under a helmet (`joaat("helmethairalt")`): non-hidden helmet-tucked hair mesh.
+pub const HELMETHAIR_ALT_VAR: u32 = 0xd04e_7876;
+/// Hair adapted under a mask (`joaat("maskhairalt")`): non-hidden mask-tucked hair mesh.
+pub const MASKHAIR_ALT_VAR: u32 = 0x5468_5207;
+
+/// True for any automatic headwear-adaptation hair variant (`hairhidden`, `hathairalt`, `helmethairalt`, `maskhairalt`).
+pub fn is_headwear_hair_var(var: u32) -> bool {
+    matches!(var, HAT_HAIR_VAR | HATHAIR_ALT_VAR | HELMETHAIR_ALT_VAR | MASKHAIR_ALT_VAR)
+}
+
+/// Strongest headwear kind worn in a look, determining which hair adaptation variant the game uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HeadwearKind {
+    None = 0,
+    Mask = 1,
+    Hat = 2,
+    Helmet = 3,
+    FullMask = 4,
+}
 /// Most styles one item offers (the rest are dropped; the largest records have 10 drawables).
 pub const MAX_STYLES: usize = 16;
 /// Longest drawable name kept.
@@ -58,8 +79,14 @@ pub struct StyleTable {
     /// (DO-fur-on-lucia.md: novelty shoes 7c92e429 / 37d14207 list only low_fh / mid_fh / calf variants, and a pair
     /// with the default variant is accepted but never worn, on Jason and Lucia alike).
     first_var: FastMap<u32, u32>,
-    /// Items that have the hidden hat variant.
+    /// Items that have the hidden hat variant (`hairhidden` = `0x612d31ea`).
     hat_hair: FastSet<u32>,
+    /// Items that have a non-hidden hat hair variant (`hathairalt` = `0x93be327e`).
+    hathair_alt: FastSet<u32>,
+    /// Items that have a non-hidden helmet hair variant (`helmethairalt` = `0xd04e7876`).
+    helmethair_alt: FastSet<u32>,
+    /// Items that have a non-hidden mask hair variant (`maskhairalt` = `0x54685207`).
+    maskhair_alt: FastSet<u32>,
     rows: usize,
     skipped: usize,
 }
@@ -129,6 +156,19 @@ impl StyleTable {
             }
             if var == HAT_HAIR_VAR {
                 t.hat_hair.insert(item);
+            } else if !is_hidden_drawable(&drawable) {
+                match var {
+                    HATHAIR_ALT_VAR => {
+                        t.hathair_alt.insert(item);
+                    }
+                    HELMETHAIR_ALT_VAR => {
+                        t.helmethair_alt.insert(item);
+                    }
+                    MASKHAIR_ALT_VAR => {
+                        t.maskhair_alt.insert(item);
+                    }
+                    _ => {}
+                }
             }
             let list = raw.entry(item).or_default();
             if list.iter().any(|r| r.var == var) {
@@ -191,9 +231,32 @@ impl StyleTable {
         self.first_var.get(&item).copied()
     }
 
-    /// The item has the hidden hat variant (`HAT_HAIR_VAR`).
+    /// The item has the hidden hat variant (`HAT_HAIR_VAR` = `hairhidden`).
     pub fn has_hat_hair(&self, item: u32) -> bool {
         self.hat_hair.contains(&item)
+    }
+
+    /// Game-accurate hair variation for `item` under `hw`:
+    /// - `FullMask` (full-head fur/mascot masks): `hairhidden` (`0x612d31ea`)
+    /// - `Helmet`: `helmethairalt` (`0xd04e7876`) if non-hidden, else `hairhidden` (`0x612d31ea`)
+    /// - `Hat` (Hats & Caps): `hathairalt` (`0x93be327e`) if non-hidden, else `None` (keeps base hair, never bald)
+    /// - `Mask` (regular masks): `maskhairalt` (`0x54685207`) if non-hidden, else `None`
+    pub fn headwear_hair_var(&self, item: u32, hw: HeadwearKind) -> Option<u32> {
+        match hw {
+            HeadwearKind::FullMask => self.hat_hair.contains(&item).then_some(HAT_HAIR_VAR),
+            HeadwearKind::Helmet => {
+                if self.helmethair_alt.contains(&item) {
+                    Some(HELMETHAIR_ALT_VAR)
+                } else if self.hat_hair.contains(&item) {
+                    Some(HAT_HAIR_VAR)
+                } else {
+                    None
+                }
+            }
+            HeadwearKind::Hat => self.hathair_alt.contains(&item).then_some(HATHAIR_ALT_VAR),
+            HeadwearKind::Mask => self.maskhair_alt.contains(&item).then_some(MASKHAIR_ALT_VAR),
+            HeadwearKind::None => None,
+        }
     }
 
     /// Which of the item's styles a pair's variant draws: 0 or the default variant = the first style; a variant
@@ -417,6 +480,43 @@ pub fn hat_hair(look: &[u32], cat: &mut dyn FnMut(u32) -> Option<String>, has_ha
     (hat, hair)
 }
 
+/// Resolves game-accurate headwear hair variations for a look: determines the strongest `HeadwearKind` present
+/// (`FullMask > Helmet > Hat > Mask > None`), collects all hairstyles in `look`, and returns `(hw, resolved_pairs, all_hair)`.
+pub fn headwear_hair(
+    look: &[u32],
+    cat: &mut dyn FnMut(u32) -> Option<String>,
+    resolve: &dyn Fn(u32, HeadwearKind) -> Option<u32>,
+) -> (HeadwearKind, Vec<(u32, u32)>, Vec<u32>) {
+    let mut hw = HeadwearKind::None;
+    let mut hair = Vec::new();
+    for &i in look {
+        if HAIR_HIDING_ITEMS.contains(&i) {
+            hw = hw.max(HeadwearKind::FullMask);
+            continue;
+        }
+        match cat(i).as_deref() {
+            Some("Helmets") => hw = hw.max(HeadwearKind::Helmet),
+            Some("Hats & Caps") => hw = hw.max(HeadwearKind::Hat),
+            Some("Masks") => hw = hw.max(HeadwearKind::Mask),
+            Some(c) if HAIR_CATEGORIES.contains(&c) => {
+                if !hair.contains(&i) {
+                    hair.push(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut pairs = Vec::new();
+    if hw != HeadwearKind::None {
+        for &h in &hair {
+            if let Some(v) = resolve(h, hw) {
+                pairs.push((h, v));
+            }
+        }
+    }
+    (hw, pairs, hair)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,6 +632,31 @@ a238d55d\t612d31ea\t\tscextrahiddenpoly_fr1_001_regular_ws00_full\t6\n";
         assert_eq!(hat_hair(&[5, 2], &mut |i| cat(i), &has), (false, vec![2]), "a mask is not listed as hiding the hair");
         assert_eq!(hat_hair(&[2, 3], &mut |i| cat(i), &has), (false, vec![2]));
         assert_eq!(hat_hair(&[], &mut |i| cat(i), &has), (false, vec![]));
+    }
+
+    #[test]
+    fn headwear_hair_resolves_game_alt_variants_per_headwear_kind() {
+        let tsv = "\
+10000001\t44e21c90\tbase\thairlong_fr1_000_full\t1\n\
+10000001\t93be327e\t\thairlong_fr1_000_hat\t1\n\
+10000001\td04e7876\t\thairponytail_fr1_000_full\t1\n\
+10000001\t54685207\t\thairbun_fr1_000_full\t1\n\
+10000001\t612d31ea\t\tscextrahiddenpoly_fr1_001_regular_ws00_full\t1\n\
+10000002\t44e21c90\tbase\thairshort_mr1_000_full\t2\n\
+10000002\t612d31ea\t\tscextrahiddenpoly_mr1_000_regular_ws00_full\t2\n";
+        let st = StyleTable::from_tsv(tsv).unwrap();
+        let (long, short) = (0x1000_0001, 0x1000_0002);
+        // Long hair uses dedicated non-hidden alt variants for Hat / Helmet / Mask, and hairhidden for FullMask
+        assert_eq!(st.headwear_hair_var(long, HeadwearKind::Hat), Some(HATHAIR_ALT_VAR));
+        assert_eq!(st.headwear_hair_var(long, HeadwearKind::Helmet), Some(HELMETHAIR_ALT_VAR));
+        assert_eq!(st.headwear_hair_var(long, HeadwearKind::Mask), Some(MASKHAIR_ALT_VAR));
+        assert_eq!(st.headwear_hair_var(long, HeadwearKind::FullMask), Some(HAT_HAIR_VAR));
+        assert_eq!(st.headwear_hair_var(long, HeadwearKind::None), None);
+        // Short hair without hathairalt keeps normal hair under Hat / Mask (never bald), hides under Helmet / FullMask
+        assert_eq!(st.headwear_hair_var(short, HeadwearKind::Hat), None);
+        assert_eq!(st.headwear_hair_var(short, HeadwearKind::Mask), None);
+        assert_eq!(st.headwear_hair_var(short, HeadwearKind::Helmet), Some(HAT_HAIR_VAR));
+        assert_eq!(st.headwear_hair_var(short, HeadwearKind::FullMask), Some(HAT_HAIR_VAR));
     }
 
     /// The research table, when present beside the crate (findings/CS-styles/item-variants.tsv): it parses, and the
