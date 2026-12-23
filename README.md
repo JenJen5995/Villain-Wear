@@ -5,7 +5,8 @@
 <h3 align="center">A Create-A-Character studio you can open anywhere in the game.<br>Clothing, hair, face, body, makeup, tattoos and fursuits on a live preview, native on Windows and Linux.</h3>
 
 <p align="center">
-  <a href="https://github.com/Villain-GH/Villain-Wear/releases/latest"><img src="https://img.shields.io/github/v/release/Villain-GH/Villain-Wear?style=for-the-badge&label=stable&color=b91c1c" alt="Latest stable release"></a>
+  <a href="https://github.com/Villain-GH/Villain-Wear/releases/latest"><img src="https://img.shields.io/github/v/release/Villain-GH/Villain-Wear?style=for-the-badge&label=latest&color=b91c1c" alt="Latest release"></a>
+  <a href="https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.2"><img src="https://img.shields.io/badge/stable-v0.2.2-2f855a?style=for-the-badge" alt="Stable release v0.2.2"></a>
   <a href="https://github.com/Villain-GH/Villain-Wear/releases"><img src="https://img.shields.io/github/downloads/Villain-GH/Villain-Wear/total?style=for-the-badge&label=downloads&color=2f855a" alt="Downloads"></a>
   <a href="https://github.com/Villain-GH/Villain-Wear/stargazers"><img src="https://img.shields.io/github/stars/Villain-GH/Villain-Wear?style=for-the-badge&color=ffd678" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-8a5cff?style=for-the-badge" alt="License: GPL-3.0-or-later"></a>
@@ -33,7 +34,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 - **Windows:** one drop-in plugin, **`villain-wear.dll`**, for most Windows launchers. It loads from the launcher's `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
 - **Linux:** a native PengVIn mod, **`libvillain_wear.so`**, switched on in the PengVIn Launcher's **Mods** tab.
 
-**Download** the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** (v0.2.3-beta.3).
+**Download** the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** (v0.2.3-beta.3) or the **[stable release](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.2)** (v0.2.2).
 
 | System | File |
 |---|---|
