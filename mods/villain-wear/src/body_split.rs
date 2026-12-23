@@ -84,6 +84,11 @@ pub fn observe(ped: H, worn: &[(u32, u32)]) {
     }
 }
 
+/// Another look was picked: the player is read again, also when they wear what they wore at the last reading.
+pub fn read_again() {
+    LIVE.store(0, Relaxed);
+}
+
 /// Script thread, every tick: the played lead's look, once per change.
 pub fn tick() {
     let now = crate::preview_copy::now_ms();
@@ -103,6 +108,7 @@ pub fn tick() {
     if let Ok(pairs) = crate::player_wear::capture(me) {
         if !pairs.is_empty() {
             observe(me, &pairs);
+            crate::pswap::wears::note_swapped_look(&pairs);
         }
     }
 }

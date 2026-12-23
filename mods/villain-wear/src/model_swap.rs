@@ -613,6 +613,16 @@ fn adopt_saved_original(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now
 fn mark(s: &Swap) {
     persist_original(s);
     let other = s.ours != (0, 0);
+    // another person was picked: the title's clothes of now are no change to their look
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ours = s.ours.0.rotate_left(32) ^ s.ours.1;
+    if LAST.swap(ours, Relaxed) != ours && other {
+        if let Some(lead) = s.original_lead {
+            let index = usize::from(lead == cac_core::Gender::Male);
+            crate::pswap::wears::forget_title_hair(index);
+            crate::pswap::wears::look_picked(Some(index));
+        }
+    }
     FOREIGN.store(other && !takes_player_catalog(model_of(s.ours)), Relaxed);
     PLAYING.store(other, Relaxed);
     crate::probe_logic::OWN_MODEL_LOOKS.store(other, Relaxed);

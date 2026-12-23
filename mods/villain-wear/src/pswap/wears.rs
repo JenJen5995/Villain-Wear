@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering:
 use super::hook::{self, Patch, Regs};
 use super::mem;
 use super::settings::{self, Wardrobe};
-use crate::wears_logic::TitleHair;
+use crate::wears_logic::{clothes_after, made_for_body, TitleChange, TitleHair};
 
 fn say(text: std::fmt::Arguments) {
     // One formatting pass (the prefix included), not a String and then a second copy of it in `super::log`.
@@ -895,8 +895,11 @@ impl Lead {
         let kind = mem::u8(appearance as usize + 8);
         let composed = kind.is_some_and(|k| k & 0xf == 3);
         if !self.wearing() {
+            // what the title has on them, for a look picked later
             if composed {
-                is_save_outfit(self.index, appearance);
+                if let Some(p) = look_pieces(appearance).filter(|p| made_on(p) == Some(self.index)) {
+                    see_title_hair(self.index, &p);
+                }
             }
             // The way back. Lucia's: a composed outfit that holds none of her own body (made
             // while she wore another character) is replaced by her own default look.
@@ -958,7 +961,7 @@ impl Lead {
         if ours != 0 && mem::u64(appearance as usize).is_some_and(|a| Some(a) == mem::u64(ours)) {
             return None;
         }
-        // a wardrobe outfit already put onto the worn character (`wardrobe_look`), asked for again
+        // a wardrobe outfit already put onto the worn character (`title_look`), asked for again
         if is_wardrobe_made(appearance) {
             return None;
         }
@@ -1004,17 +1007,17 @@ impl Lead {
                 // villain-wear-appearance.txt) is whole even below two thirds of the look: let through, so it goes on
                 // as the game dresses the lead and no default look shows first.
                 let owners = pieces.as_ref().is_some_and(|p| owners_outfit(self.index, p));
-                // a home wardrobe or trunk outfit made on Lucia's own base while she plays as someone else: its
-                // clothes go onto the worn character (Bandaid 0.0.3 handoff); the worn look when that fails
-                // Jason's the same, but for the save's own outfit at a load: his character's look stays then
-                let his = self.index == 1 && pieces.as_ref().is_some_and(|p| p.iter().any(|(c, _)| crate::appearance_logic::JASON_BODY.contains(c)));
-                let saves = is_save_outfit(self.index, appearance);
-                if (hers || his) && !owners {
-                    see_title_hair(self.index, pieces.as_deref().unwrap_or_default());
-                }
-                if (hers || (his && !saves)) && !owners && !self.body_theirs() && mode == settings::wardrobe(self.index) {
-                    if let Some(look) = pieces.as_deref().and_then(|p| wardrobe_look(self, appearance, p)) {
-                        return Some(look);
+                // a mission, wardrobe, trunk or shop outfit made on the lead's own base while they play as someone
+                // else: what it changes goes onto the worn character (Bandaid 0.0.3 handoff); the worn look when
+                // that fails, and when the title only puts the clothes from before the pick on again
+                if let Some(p) = pieces.as_deref().filter(|p| !owners && made_on(p) == Some(self.index)) {
+                    see_title_hair(self.index, p);
+                    let change = title_change(self.index);
+                    if change != TitleChange::Nothing && !self.body_theirs() && mode == settings::wardrobe(self.index) {
+                        let worn = self.wearing_pieces.try_lock().ok()?.clone();
+                        if let Some(look) = title_look(self.index, &worn, crate::player_wear::picked_hairstyle(self.key), false, change, appearance, p) {
+                            return Some(look);
+                        }
                     }
                 }
                 let bodiless = pieces.is_some() && of > 0 && !hers && !owners && held * 3 < of * 2;
@@ -1103,8 +1106,30 @@ impl Lead {
         // outfits are made of the lead's clothing, which does not fit another model (the user saw
         // Jason on Raul's body invisible with the wardrobe on, 2026-12-09). On a character's own
         // body the lead always wears the character's outfits; only the no-flicker rule stays.
+        // Owner 12-23: a mission's or wardrobe's outfit goes on here too when it is made for this body (mr1, fr1): its
+        // clothes over the character's own body, head and hair, never the lead's outfit as it is.
+        if is_wardrobe_made(appearance) {
+            return None;
+        }
         if kind == 3 {
             if let Some(pieces) = look_pieces(appearance) {
+                if made_on(&pieces) == Some(self.index) && settings::wardrobe(self.index) != Wardrobe::Off {
+                    see_title_hair(self.index, &pieces);
+                    let worn = self.wearing_pieces.try_lock().ok()?.clone();
+                    let pick = crate::player_wear::picked_hairstyle(self.key);
+                    let code = crate::overlay::body_of_key(settings::character(self.index).key).map_or(0, body_code);
+                    let change = match title_change(self.index) {
+                        // no script puts the picked hair back on another model: it goes on here
+                        TitleChange::Nothing if pick.is_some_and(|p| !worn.contains(&p)) => TitleChange::Hair,
+                        TitleChange::Outfit | TitleChange::Headwear if !made_for_body(self.index, code) => TitleChange::Nothing,
+                        c => c,
+                    };
+                    if change != TitleChange::Nothing {
+                        if let Some(made) = title_look(self.index, &worn, pick, true, change, appearance, &pieces) {
+                            return Some(made);
+                        }
+                    }
+                }
                 let (held, of) = self.of_worn(&pieces);
                 if of > 0 && held == of && pieces.len() == of {
                     return None;
@@ -1492,9 +1517,20 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
     let Some(lead) = record.and_then(lead_of_record) else {
         // "Body: theirs": a ped of the character's own model, which the lead is built from.
         if let Some(lead) = record.and_then(|r| LEADS.iter().find(|l| l.body_theirs() && r != 0 && l.other_record.load(Relaxed) as u64 == r)) {
-            if let Some(look) = lead.body_worn(regs.rdx) {
+            let look = lead.body_worn(regs.rdx);
+            note_handed(regs, look);
+            if let Some(look) = look {
                 lead.body_files();
                 wears_said(lead, "body: theirs: dressed in the look picked", regs.rdx, regs.rcx, regs.ret);
+                regs.rdx = look;
+            }
+            return;
+        }
+        // the person the player became by a model change (`model_swap`)
+        if regs.rcx == local_player() && crate::model_swap::playing_other() && !crate::model_swap::busy() && !crate::player_wear::busy() {
+            let look = record.and_then(|r| swapped_worn(regs.rdx, r));
+            note_handed(regs, look);
+            if let Some(look) = look {
                 regs.rdx = look;
             }
             return;
@@ -1512,7 +1548,9 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
     }
     let wearing = lead.wearing();
     if !crate::player_wear::busy() {
-        match lead.worn(regs.rdx) {
+        let look = lead.worn(regs.rdx);
+        note_handed(regs, look);
+        match look {
             Some(look) => {
                 lead.files_this_session(look);
                 wears_said(lead, if wearing { "dressed in the other look" } else { "dressed in their own default look" }, regs.rdx, regs.rcx, regs.ret);
@@ -1780,10 +1818,7 @@ const EYE_LOOKS_MAX: usize = 6;
 /// (fault-guarded), zeros `dress_retry`, and clears per-session hook trackers before save-load teardown.
 pub fn on_save_load() {
     crate::dress_gate::clear();
-    for (hair, first) in TITLE_HAIR.iter().zip(&SAVE_OUTFIT) {
-        *hair.lock().unwrap_or_else(|e| e.into_inner()) = TitleHair::default();
-        first.store(0, Relaxed);
-    }
+    reset_title_hair();
     GATE_SEEN.store(0, Relaxed);
     GATE_PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
     *GATE_REPAIR.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1922,7 +1957,7 @@ fn eye_look(lead: &Lead, asked: u64) -> Option<u64> {
 /// Puts `pieces` together into a new look of ours under the game's composer lock: a fresh state, every piece added,
 /// `filed` written when the entry has none, the look made. Some((state, the made look's 16 bytes)); None when no
 /// state was free or no look came of it (its state then given back). `evict`: a state of ours released first.
-/// Shared by the cutscene eye (`eye_look`) and the home wardrobe on a swapped lead (`wardrobe_look`).
+/// Shared by the cutscene eye (`eye_look`) and the home wardrobe on a swapped lead (`title_look`).
 fn make_look(pieces: &[(u32, u32)], filed: u32, evict: Option<u32>, strict: bool) -> Option<(u32, [u8; 16])> {
     let c = composer();
     let mut out = Sixteen([0; 16]);
@@ -2009,25 +2044,159 @@ fn cat_of(base: usize, item: u32) -> Option<u32> {
 }
 
 static TITLE_HAIR: [Mutex<TitleHair>; settings::LEADS] = [const { Mutex::new(TitleHair::new()) }; settings::LEADS];
-/// Each lead's first whole outfit since the load (its first 8 bytes): the save's own, not one chosen now.
-static SAVE_OUTFIT: [AtomicU64; settings::LEADS] = [const { AtomicU64::new(0) }; settings::LEADS];
+/// A save load or a new player: the title's outfits are seen anew. Hair chosen until then stays the pick; an empty record
+/// is no barber left without buying.
+pub(crate) fn reset_title_hair() {
+    crate::player_wear::keep_title_pick();
+    for hair in &TITLE_HAIR {
+        *hair.lock().unwrap_or_else(|e| e.into_inner()) = TitleHair::default();
+    }
+    *SWAPPED_LOOK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *HANDED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    TITLE_ON.store(false, Relaxed);
+}
 
-/// Notes a whole outfit the title puts on lead `index`; true for the save's own.
-fn is_save_outfit(index: usize, appearance: u64) -> bool {
-    let Some(a) = mem::u64(appearance as usize).filter(|a| *a != 0) else { return false };
-    SAVE_OUTFIT[index].compare_exchange(0, a, Relaxed, Relaxed).map_or_else(|first| first == a, |_| true)
+/// The lead whose own body is in an outfit of the title's: 0 Lucia, 1 Jason.
+fn made_on(pieces: &[(u32, u32)]) -> Option<usize> {
+    if lucias_body(pieces) {
+        Some(0)
+    } else {
+        pieces.iter().any(|(c, _)| crate::appearance_logic::JASON_BODY.contains(c)).then_some(1)
+    }
+}
+
+/// The `PLAYER_BODY` code of a body.
+fn body_code(g: cac_core::Gender) -> u8 {
+    match g {
+        cac_core::Gender::Male => 1,
+        cac_core::Gender::Female => 2,
+        cac_core::Gender::Any => 0,
+    }
+}
+
+fn is_headwear(item: u32) -> bool {
+    crate::catalog_category(item).is_some_and(|c| crate::probe_logic::is_headwear_cat(&c))
+}
+
+/// What the outfit shown to `see_title_hair` last changes on lead `index`'s picked look.
+fn title_change(index: usize) -> TitleChange {
+    TITLE_HAIR[index].try_lock().map_or(TitleChange::Nothing, |t| t.change())
+}
+
+/// The person the player became by a model change: their model record and the look picked for them.
+static SWAPPED_LOOK: Mutex<Option<(u64, Pieces)>> = Mutex::new(None);
+/// That person wears an outfit change of the title's now, not the look picked.
+static TITLE_ON: AtomicBool = AtomicBool::new(false);
+/// A made look given to the title for the player's ped before its files were there: (ped, look, frames left).
+static HANDED: Mutex<Option<(u64, usize, usize)>> = Mutex::new(None);
+
+/// Script thread, once per change of the player's look: `pairs` as worn now.
+pub(crate) fn note_swapped_look(pairs: &[(u32, u32)]) {
+    if !crate::model_swap::playing_other() || crate::model_swap::busy() || TITLE_ON.load(Relaxed) {
+        return;
+    }
+    if let (Some(record), Ok(mut s)) = (mem::u64(local_player() as usize + 0x20), SWAPPED_LOOK.lock()) {
+        *s = Some((record, pairs.to_vec()));
+    }
+}
+
+/// The look for the person the player became when the title dresses them in an outfit made on a lead: its clothes go onto
+/// their own body, head and hair when it is made for their body (mr1, fr1), else the look picked stays. None: left as is.
+fn swapped_worn(appearance: u64, record: u64) -> Option<u64> {
+    if appearance < 0x1_0000 || mem::u8(appearance as usize + 8)? & 0xf != 3 || is_wardrobe_made(appearance) {
+        return None;
+    }
+    let native = look_pieces(appearance)?;
+    let index = made_on(&native)?;
+    see_title_hair(index, &native);
+    let worn = SWAPPED_LOOK.try_lock().ok()?.as_ref().filter(|s| s.0 == record)?.1.clone();
+    let code = crate::overlay::body_of_key(crate::coll_dress::PLAYER_MODEL.load(Relaxed)).map_or_else(|| crate::probe_logic::PLAYER_BODY.load(Relaxed), body_code);
+    let change = match title_change(index) {
+        _ if settings::wardrobe(index) == Wardrobe::Off => TitleChange::Nothing,
+        TitleChange::Outfit | TitleChange::Headwear if !made_for_body(index, code) => TitleChange::Nothing,
+        c => c,
+    };
+    let made = title_look(index, &worn, None, true, change, appearance, &native);
+    let on = made.is_some() && change != TitleChange::Nothing;
+    TITLE_ON.store(on, Relaxed);
+    made.or_else(|| title_look(index, &worn, None, true, TitleChange::Nothing, appearance, &native))
+}
+
+/// The player's ped is dressed: a made `look` whose files are not there yet, or which the title's own request does not
+/// fit, is put on by us once its files are there (`handed_tick`); any other whole outfit calls that off.
+fn note_handed(regs: &Regs, look: Option<u64>) {
+    if regs.rcx != local_player() || mem::u8(regs.rdx as usize + 8).is_none_or(|k| k & 0xf == 1) {
+        return;
+    }
+    let wait = look.filter(|&l| is_wardrobe_made(l)).filter(|&l| {
+        let (resident, fits) = (is_resident(l as usize), gate_fits(l as usize, mem::u64(std::ptr::addr_of!(regs.ret) as usize + 0x28)));
+        static SAID: AtomicU64 = AtomicU64::new(0);
+        let id = mem::u64(l as usize).unwrap_or(0) ^ (u64::from(resident) << 1) ^ u64::from(fits);
+        if SAID.swap(id, Relaxed) != id {
+            say(format_args!("  the made look: files there: {resident}, taken as the title asked: {fits}"));
+        }
+        !resident || !fits
+    });
+    if let Ok(mut h) = HANDED.try_lock() {
+        *h = wait.map(|l| (regs.rcx, l as usize, DRESS_RETRY_TICKS));
+    }
+}
+
+/// Every frame outside cutscenes: puts the look `note_handed` waits for on once its files are there.
+fn handed_tick() {
+    let ready = {
+        let Ok(mut h) = HANDED.try_lock() else { return };
+        let Some((ped, look, left)) = *h else { return };
+        if !is_wardrobe_made(look as u64) {
+            *h = None; // its state went to another look
+            return;
+        }
+        if crate::player_wear::busy() || crate::model_swap::busy() {
+            return;
+        }
+        let resident = is_resident(look);
+        *h = (!resident && left > 1 && ped == local_player()).then_some((ped, look, left.saturating_sub(1)));
+        (resident && ped == local_player()).then_some((ped, look))
+    };
+    if let Some((ped, look)) = ready {
+        dress_in(ped, look, "the title's outfit on the character played");
+    }
+}
+
+/// The lead the player is or plays another person as.
+fn lead_of_player() -> Option<usize> {
+    if crate::model_swap::playing_other() {
+        return crate::model_swap::original_lead().map(|g| usize::from(g == cac_core::Gender::Male));
+    }
+    let record = mem::u64(local_player() as usize + 0x20)?;
+    LEADS.iter().position(|l| l.known() && (l.record.load(Relaxed) as u64 == record || (l.body_theirs() && l.other_record.load(Relaxed) as u64 == record)))
+}
+
+/// The lead's key when `model` is the character's own model a lead is built from.
+pub(crate) fn lead_built_from(model: u64) -> Option<u64> {
+    LEADS.iter().find(|l| l.body_theirs() && settings::character(l.index).key == model).map(|l| l.key)
+}
+
+/// A look was picked in the menu for lead `index` (None: the played one): the title's clothes of now are no change to it.
+pub(crate) fn look_picked(index: Option<usize>) {
+    if let Some(t) = index.or_else(lead_of_player).and_then(|i| TITLE_HAIR.get(i)) {
+        t.lock().unwrap_or_else(|e| e.into_inner()).picked();
+    }
+    *HANDED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    TITLE_ON.store(false, Relaxed);
+    crate::body_split::read_again();
 }
 
 /// Shows `TITLE_HAIR` one outfit of the title made on the lead.
 fn see_title_hair(index: usize, native: &[(u32, u32)]) {
     let base = BASE.load(Relaxed);
     let Ok(mut t) = TITLE_HAIR[index].try_lock() else { return };
-    let (mut hair, mut clothes, mut headwear) = (Vec::new(), Vec::new(), false);
+    let (mut hair, mut clothes, mut headwear) = (Vec::new(), Vec::new(), Vec::new());
     for &(item, var) in native {
         match cat_of(base, item) {
             Some(c) if crate::appearance_logic::is_hair(c) => hair.push((c, item, var)),
             Some(c) if crate::appearance_logic::is_person(c) => {}
-            _ if crate::catalog_category(item).is_some_and(|c| crate::probe_logic::is_headwear_cat(&c)) => headwear = true,
+            _ if is_headwear(item) => headwear.push(item),
             _ => clothes.push(item),
         }
     }
@@ -2044,61 +2213,74 @@ pub fn forget_title_hair(index: usize) {
     if let Some(t) = TITLE_HAIR.get(index) {
         t.lock().unwrap_or_else(|e| e.into_inner()).forget();
     }
+    crate::player_wear::keep_title_pick();
 }
 
 /// Bandaid 0.0.3 handoff, iteration 3: Lucia playing as another character picks an outfit at a home wardrobe or the
 /// car trunk. The game puts it together on Lucia's own base (her body in it), so the guard put the worn look back
-/// and the outfit was lost. Here the outfit's clothes go onto the worn character instead: the worn look's person and
-/// hair pieces (body, head, skin, hair), then every piece of the game's outfit that is neither Lucia's body nor a
-/// person or hair piece. Hair picked in the menu, or chosen at a barber or mirror (`TITLE_HAIR`), goes on instead of the
-/// worn look's. Made once per outfit and hair (`WARDROBE_LOOKS`); None when nothing could be made.
-fn wardrobe_look(lead: &Lead, appearance: u64, native: &[(u32, u32)]) -> Option<u64> {
+/// and the outfit was lost. Here what it changes goes onto the worn character instead (missions and shops too): the
+/// person and hair pieces of `worn` (body, head, skin, hair), then the clothes `clothes_after` says, without the lead's
+/// body, person or hair pieces. The hairstyle `pick`ed in the menu, or hair chosen at a barber or mirror
+/// (`TITLE_HAIR`), goes on instead of the worn look's. `foreign`: on the character's own model, which shows no body
+/// unless its own is known. Made once per outfit and result (`WARDROBE_LOOKS`); None when nothing could be made.
+fn title_look(index: usize, worn: &[(u32, u32)], pick: Option<(u32, u32)>, foreign: bool, change: TitleChange, appearance: u64, native: &[(u32, u32)]) -> Option<u64> {
     let base = BASE.load(Relaxed);
-    if base == 0 || crate::vise_link::save_loading(base) {
+    if base == 0 || worn.is_empty() || crate::vise_link::save_loading(base) {
         return None;
     }
-    let mut hair: Vec<(u32, Option<(u32, u32)>)> = TITLE_HAIR[lead.index].try_lock().ok()?.chosen.clone();
-    if let Some(p) = crate::player_wear::picked_hairstyle(lead.key) {
-        if let Some(c) = cat_of(base, p.0).filter(|c| !hair.iter().any(|h| h.0 == *c)) {
-            hair.push((c, Some(p)));
+    let mut hair: Vec<(u32, Option<(u32, u32)>)> = Vec::new();
+    if change != TitleChange::Nothing {
+        hair = TITLE_HAIR[index].try_lock().ok()?.chosen.clone();
+        if let Some(p) = pick {
+            if let Some(c) = cat_of(base, p.0).filter(|c| !hair.iter().any(|h| h.0 == *c)) {
+                hair.push((c, Some(p)));
+            }
         }
-    }
-    let hair_key = hair.iter().fold(0u32, |k, h| h.1.map_or((0, 0), |p| p).0.rotate_left(7) ^ h.1.map_or(1, |p| p.1) ^ h.0 ^ k.rotate_left(5));
-    let key = (mem::u32(appearance as usize)?, mem::u32(appearance as usize + 4)? ^ hair_key);
-    {
-        let made = WARDROBE_LOOKS.try_lock().ok()?;
-        if let Some(m) = made.iter().find(|m| m.0 == key) {
-            return (m.1 != 0).then_some(m.2 as u64);
-        }
-    }
-    let worn: Pieces = lead.wearing_pieces.try_lock().ok()?.clone();
-    if worn.is_empty() {
-        return None;
     }
     // the tables decide first; the body split the title showed us (its appearance copy) adds the cast's own pieces
     let identity = |item: u32| {
         cat_of(base, item).is_some_and(|c| crate::appearance_logic::is_person(c) || crate::appearance_logic::is_hair(c))
             || crate::body_split::is_body(item)
     };
-    let mut pieces: Pieces = worn.iter().copied().filter(|p| identity(p.0)).collect();
+    if foreign && change != TitleChange::Nothing && !worn.iter().any(|p| crate::body_split::is_body(p.0)) {
+        return None;
+    }
+    let (mut pieces, worn_clothes): (Pieces, Pieces) = worn.iter().copied().partition(|p| identity(p.0));
     pieces.retain(|p| !cat_of(base, p.0).is_some_and(|c| hair.iter().any(|h| h.0 == c)));
     pieces.extend(hair.iter().filter_map(|h| h.1));
     let kept = pieces.len();
-    for &p in native {
-        if !LUCIA_BODY.contains(&p.0) && !crate::appearance_logic::JASON_BODY.contains(&p.0) && !identity(p.0) && !pieces.iter().any(|q| q.0 == p.0) {
+    let theirs: Pieces = native.iter().copied().filter(|p| !LUCIA_BODY.contains(&p.0) && !crate::appearance_logic::JASON_BODY.contains(&p.0) && !identity(p.0)).collect();
+    for p in clothes_after(change, &worn_clothes, &theirs, is_headwear) {
+        if !pieces.iter().any(|q| q.0 == p.0) {
             pieces.push(p);
         }
     }
     let clothes = pieces.len() - kept;
     // the hair's variant for the hat or mask in the outfit
-    let items: Vec<u32> = pieces.iter().map(|p| p.0).collect();
-    let (_, tucked, _) = cac_core::styles::headwear_hair(&items, &mut |i| crate::catalog_category(i), &crate::headwear_hair_var);
-    for p in &mut pieces {
-        if let Some(t) = tucked.iter().find(|t| t.0 == p.0) {
-            p.1 = t.1;
+    if change != TitleChange::Nothing {
+        let items: Vec<u32> = pieces.iter().map(|p| p.0).collect();
+        let (_, tucked, _) = cac_core::styles::headwear_hair(&items, &mut |i| crate::catalog_category(i), &crate::headwear_hair_var);
+        for p in &mut pieces {
+            if let Some(t) = tucked.iter().find(|t| t.0 == p.0) {
+                p.1 = t.1;
+            }
         }
     }
-    let made = if kept == 0 || clothes == 0 {
+    let result = pieces.iter().fold(0u32, |k, p| (k.rotate_left(5) ^ p.0).wrapping_mul(0x0100_0193) ^ p.1);
+    let key = (mem::u32(appearance as usize)?, mem::u32(appearance as usize + 4)? ^ result);
+    {
+        let mut made = WARDROBE_LOOKS.try_lock().ok()?;
+        if let Some(at) = made.iter().position(|m| m.0 == key) {
+            // used last: the last to give its state back
+            let m = made.remove(at);
+            made.push(m);
+            if m.1 != 0 && !is_resident(m.2) {
+                request_look_async(m.1);
+            }
+            return (m.1 != 0).then_some(m.2 as u64);
+        }
+    }
+    let made = if kept == 0 || (clothes == 0 && change == TitleChange::Outfit) {
         None
     } else {
         // the oldest made look gives its state back when the kept ones are as many as allowed
@@ -2106,11 +2288,12 @@ fn wardrobe_look(lead: &Lead, appearance: u64, native: &[(u32, u32)]) -> Option<
         make_look(&pieces, key.1 ^ 0x5a5a_0017, evicted.map(|e| e.1), false)
     };
     say(format_args!(
-        "{} wears: the game's outfit {:#010x} filed {:#010x} holds the lead's own body: its {clothes} clothing pieces go onto the worn look's {kept} person and hair pieces: {}",
-        lead.name,
+        "{} plays someone else{}: the game's outfit {:#010x} filed {:#010x} changes {change:?}: {clothes} clothing pieces go onto their {kept} person and hair pieces: {}",
+        LEADS[index].name,
+        if foreign { " on that person's own model" } else { "" },
         key.0,
         key.1,
-        if made.is_some() { "made" } else { "no look came of it, the worn look is put on" }
+        if made.is_some() { "made" } else { "no look came of it, the picked look stays" }
     ));
     let Ok(Some((state, ptr))) = store_wardrobe_look(key, made) else {
         return None;
@@ -2119,7 +2302,7 @@ fn wardrobe_look(lead: &Lead, appearance: u64, native: &[(u32, u32)]) -> Option<
     Some(ptr as u64)
 }
 
-/// Whether `appearance` is one of the looks `wardrobe_look` made (its first 8 bytes, the look's id and filed hash).
+/// Whether `appearance` is one of the looks `title_look` made (its first 8 bytes, the look's id and filed hash).
 fn is_wardrobe_made(appearance: u64) -> bool {
     let Some(a) = mem::u64(appearance as usize) else { return false };
     WARDROBE_LOOKS.try_lock().is_ok_and(|m| m.iter().any(|e| e.1 != 0 && mem::u64(e.2) == Some(a)))
@@ -2835,6 +3018,9 @@ pub(crate) fn tick_now() {
     gate_make_pending();
     gate_repair_tick();
     let in_cutscene = crate::vise_link::cutscene_playing();
+    if !in_cutscene {
+        handed_tick();
+    }
     for lead in &LEADS {
         let pf_key = PREFETCH_KEY[lead.index].swap(0, Relaxed);
         if pf_key != 0 && !in_cutscene && lead.known() {

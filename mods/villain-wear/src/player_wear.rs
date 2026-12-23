@@ -558,36 +558,29 @@ pub(crate) fn picked_hairstyle(model: u64) -> Option<(u32, u32)> {
 pub(crate) fn forget_swapped_hair(index: usize) {
     let model = if index == 1 { cac_core::JASON_KEY } else { cac_core::LUCIA_KEY };
     crate::pswap::wears::forget_title_hair(index);
-    *TITLE_PICK_BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::pswap::wears::look_picked(Some(index));
     if hair_key(model) != model {
         save_hairstyle_for(model, None);
     }
 }
 
-/// The pick a barber's or mirror's choice took the place of, with whose it was: back when they leave without buying.
-static TITLE_PICK_BEFORE: Mutex<Option<(u64, Option<(u32, u32)>)>> = Mutex::new(None);
+/// The pick a barber's or mirror's choice took the place of (`BarberPick`).
+static TITLE_PICK_BEFORE: Mutex<wl::BarberPick> = Mutex::new(wl::BarberPick::new());
+
+/// The hair chosen at a barber or mirror stands as the pick.
+pub(crate) fn keep_title_pick() {
+    TITLE_PICK_BEFORE.lock().unwrap_or_else(|e| e.into_inner()).keep();
+}
 
 /// Keeps a hairstyle chosen at a barber or mirror for the character the lead plays as (`TitleHair`) as their pick.
 fn title_hair_tick(model: u64, key: u64) {
-    let saved = saved_hairstyle_for(model);
-    let chosen = crate::pswap::wears::title_hairstyle(lead_index(model), is_hairstyle_item);
+    let lead = lead_index(model);
+    let chosen = crate::pswap::wears::title_hairstyle(lead, is_hairstyle_item);
     let Ok(mut before) = TITLE_PICK_BEFORE.lock() else { return };
-    match chosen {
-        Some(c) if saved != Some(c) => {
-            if before.is_none_or(|b| b.0 != key) {
-                *before = Some((key, saved));
-            }
-            save_hairstyle_for(model, Some(c));
-            if let Ok(mut w) = HAIR_WATCH.lock() {
-                w.get_or_insert_with(Default::default).picked(key, c.0, None, None);
-            }
-        }
-        Some(_) => {}
-        None => {
-            if let Some((_, pick)) = before.take().filter(|b| b.0 == key) {
-                save_hairstyle_for(model, pick);
-            }
-        }
+    let Some(pick) = before.step((lead, key), saved_hairstyle_for(model), chosen) else { return };
+    save_hairstyle_for(model, pick);
+    if let (Some(c), Ok(mut w)) = (chosen, HAIR_WATCH.lock()) {
+        w.get_or_insert_with(Default::default).picked(key, c.0, None, None);
     }
 }
 
@@ -663,6 +656,10 @@ fn put_hair_on(model: u64, worn: &[u32], (hair, var): (u32, u32), why: &str) {
 /// dresses them with its own hair. A haircut in the title replaces the pick (`HairWatch`).
 fn live_hair_tick() {
     let model = crate::coll_dress::PLAYER_MODEL.load(Relaxed);
+    // on the character's own model: a barber's choice is kept as the pick, the dress hook puts it on (`body_worn`)
+    if let Some(lead) = crate::pswap::wears::lead_built_from(model).filter(|_| !busy() && !crate::model_swap::playing_other()) {
+        return title_hair_tick(lead, hair_key(lead));
+    }
     if !is_story_lead_model(model)
         || REQUEST.load(Relaxed)
         || busy()
@@ -1725,6 +1722,9 @@ fn finish(j: &mut Job, live: bool) -> bool {
     j.live_only.sort_unstable();
     j.live_only.dedup();
     if j.whom == Who::Player && !j.from_live {
+        if live {
+            crate::pswap::wears::look_picked(None);
+        }
         // Persist chosen hairstyle across game restarts (cleared on Restore; only written when hairstyle changed
         // or was already persisted for this lead, so changing clothes alone never locks hair).
         if live {
@@ -1744,7 +1744,6 @@ fn finish(j: &mut Job, live: bool) -> bool {
                         w.get_or_insert_with(Default::default).picked(hair_key(model), hair_item, j.before_hair, last_pick);
                     }
                     crate::pswap::wears::forget_title_hair(lead_index(model));
-                    *TITLE_PICK_BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     LIVE_HAIR_DONE.store(hair_key(model), Relaxed);
                 }
             }
@@ -1875,6 +1874,16 @@ fn dedup_pairs(pairs: &mut Vec<(u32, u32)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_haircut_on_another_character_outlives_a_save_load() {
+        let who = (0, 0x1234);
+        let (pick, cut) = (Some((1, 9)), Some((2, 9)));
+        assert_eq!(TITLE_PICK_BEFORE.lock().unwrap().step(who, pick, cut), Some(cut));
+        crate::pswap::wears::reset_title_hair();
+        // the title's outfits are seen anew: no choice in them yet
+        assert_eq!(TITLE_PICK_BEFORE.lock().unwrap().step(who, cut, None), None);
+    }
 
     #[test]
     fn save_signals_busy_checks_state_busy2_and_load() {

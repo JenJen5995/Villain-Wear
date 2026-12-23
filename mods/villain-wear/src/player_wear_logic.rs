@@ -439,6 +439,36 @@ pub fn replace_hairstyle(worn: &[u32], hair_item: u32, is_hair: impl Fn(u32) -> 
     v
 }
 
+/// The pick a barber's or mirror's choice took the place of, with whose it was (the lead, the character they play as):
+/// back when they leave without buying.
+#[derive(Clone, Debug, Default)]
+pub struct BarberPick(Option<((usize, u64), Option<(u32, u32)>)>);
+
+impl BarberPick {
+    pub const fn new() -> Self {
+        BarberPick(None)
+    }
+
+    /// `who`'s saved pick and what the title shows as `chosen` for them now: the pick to save instead, if any.
+    pub fn step(&mut self, who: (usize, u64), saved: Option<(u32, u32)>, chosen: Option<(u32, u32)>) -> Option<Option<(u32, u32)>> {
+        match chosen {
+            Some(_) if saved != chosen => {
+                if self.0.is_none_or(|b| b.0 != who) {
+                    self.0 = Some((who, saved));
+                }
+                Some(chosen)
+            }
+            Some(_) => None,
+            None => self.0.take_if(|b| b.0 == who).map(|b| b.1),
+        }
+    }
+
+    /// The choice stands: nothing to go back to.
+    pub fn keep(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// What became of the hairstyle picked in the menu, from what the live player wears now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HairSeen {
@@ -821,6 +851,17 @@ mod tests {
         let mut w = watched(&[1, 2]);
         assert_eq!(w.see(PICK, None, vec![1, 2, HAT], &hat), HairSeen::Same);
         assert_eq!(w.see(PICK, Some(OWN), vec![1, 2], &hat), HairSeen::TitleDressed);
+    }
+
+    #[test]
+    fn leaving_the_barber_without_buying_brings_the_pick_back() {
+        let (lucia, jason) = ((0, 7), (1, 7));
+        let mut b = BarberPick::default();
+        assert_eq!(b.step(lucia, Some((PICK, 1)), Some((CUT, 1))), Some(Some((CUT, 1))));
+        assert_eq!(b.step(lucia, Some((CUT, 1)), Some((CUT, 1))), None);
+        assert_eq!(b.step(jason, None, None), None, "the other lead was at no barber");
+        assert_eq!(b.step(lucia, Some((CUT, 1)), None), Some(Some((PICK, 1))));
+        assert_eq!(b.step(lucia, Some((PICK, 1)), None), None);
     }
 
     #[test]

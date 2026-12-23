@@ -1,4 +1,4 @@
-Villain Wear 0.2.3-beta.4 - corresponding source for both release binaries
+Villain Wear 0.2.3-beta.5 - corresponding source for both release binaries
 ===================================================================
 License: GPL-3.0-or-later (LICENSE). Third-party notices: mods/villain-wear/NOTICE.md,
 mods/villain-wear/NOTICE-Z-ROX.md, THIRD-PARTY-LICENSES.txt, RUST-STD-COPYRIGHT.txt.
@@ -6,8 +6,8 @@ mods/villain-wear/NOTICE-Z-ROX.md, THIRD-PARTY-LICENSES.txt, RUST-STD-COPYRIGHT.
 Source revision
   repository   : the author's fork of PengVIn (https://github.com/lobomfz/PengVIn).
                  The commit is not pushed to that repository; this archive is its published form.
-  commit       : af903d138205d3f1222cb33faca0cb36b4e6d68a
-  subject      : chore(villain-wear): bump to 0.2.3-beta.4
+  commit       : 23b7e75edff165d88230c3407ad730724c93de03
+  subject      : feat(villain-wear): story and mission outfits go on any character
   this archive : git archive of that commit, paths mods/villain-wear, crates/pengvin-mod, LICENSE,
                  Cargo.lock, rust-toolchain.toml, rustfmt.toml, clippy.toml (with
                  mods/villain-wear/data/villain-wear-furcopies excluded); plus the files listed
@@ -16,13 +16,13 @@ Source revision
                  crates/pengvin-mod, mods/villain-wear, mods/villain-wear/cac-menu/*; every other
                  line is copied verbatim from the commit's root Cargo.toml.
 
-Binaries this corresponds to (GitHub release v0.2.3-beta.4 of Villain-GH/Villain-Wear)
-  Linux   Villain-Wear-v0.2.3-beta.4-PengVIn.tar.gz : villain-wear/libvillain_wear.so
-          sha256 379436e6fc82a89a2889d4fe8b77338ff52d98d7059f08b019a992b1b64ec2cc
+Binaries this corresponds to (GitHub release v0.2.3-beta.5 of Villain-GH/Villain-Wear)
+  Linux   Villain-Wear-v0.2.3-beta.5-PengVIn.tar.gz : villain-wear/libvillain_wear.so
+          sha256 df4cbbaff9359d7497833155bbc5b14515b109f2ed32e8e3ddb33eeab0d4322a
           0 %ymm instructions, x86-64-v2.
           Built from this archive with ./build.sh (below).
-  Windows Villain-Wear-v0.2.3-beta.4.zip : villain-wear.dll (also attached on its own)
-          sha256 91b710e795dbeda09b945c6bc1e3185104a94044363159a565fb047e70d0c801
+  Windows Villain-Wear-v0.2.3-beta.5.zip : villain-wear.dll (also attached on its own)
+          sha256 d45bcd41e06bcf817b7eeed6e59eaaa631af5e06e4f09403facfb1eabba59e5f
           Built from the commit with mods/villain-wear/windows/build.sh (output cac_menu.dll,
           renamed villain-wear.dll).
 
