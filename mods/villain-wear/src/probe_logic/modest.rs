@@ -16,7 +16,7 @@ pub(super) const HIP_COVER: [&str; 9] = [
 ];
 
 /// Whether a category covers the chest or the hips.
-pub(super) fn covers_body(cat: &str) -> bool {
+pub fn covers_body(cat: &str) -> bool {
     CHEST_COVER.contains(&cat) || HIP_COVER.contains(&cat)
 }
 
@@ -50,7 +50,7 @@ pub fn reset_lead_session() {
     UNDRAWN_COVER.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-/// Bumped whenever `note_undrawn_cover` learns a piece: the menu hides it at once instead of at its next 5 s refresh.
+/// Bumped whenever the list changes: Random leaves these pieces out at once. Their cards are never hidden (owner 12-23).
 pub static UNDRAWN_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Notes clothes the title left off; true if any is new.
@@ -70,7 +70,17 @@ pub fn note_undrawn_cover(items: &[u32]) -> bool {
     new
 }
 
-/// Clothes the title left off a look this session.
+/// A piece chosen again is tried again, whatever was learned about it.
+pub fn forget_undrawn(items: &[u32]) {
+    let mut v = UNDRAWN_COVER.lock().unwrap_or_else(|e| e.into_inner());
+    let (body, n) = (undrawn_body(), v.len());
+    v.retain(|(b, i)| *b != body || !items.contains(i));
+    if v.len() != n {
+        UNDRAWN_REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Clothes and hairstyles the title left off a look this session.
 pub fn undrawn_items() -> Vec<u32> {
     let body = undrawn_body();
     UNDRAWN_COVER.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(b, _)| *b == body).map(|(_, i)| *i).collect()

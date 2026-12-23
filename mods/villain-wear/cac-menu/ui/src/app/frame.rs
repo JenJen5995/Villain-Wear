@@ -513,7 +513,7 @@ impl App {
     pub(super) fn random_variant(&self, m: usize, seed: u64) -> usize {
         let items = &self.models[m].items;
         // never a variation the title does not draw or load (or shows nudity without NSFWear)
-        let drawn: Vec<usize> = (0..items.len()).filter(|&v| !self.bare_hidden(items[v]) && !self.hidden.contains(&items[v]) && !self.unavailable.contains(&items[v])).collect();
+        let drawn: Vec<usize> = (0..items.len()).filter(|&v| !self.bare_hidden(items[v]) && !self.hidden.contains(&items[v]) && !self.random_skip.contains(&items[v]) && !self.unavailable.contains(&items[v])).collect();
         cac_core::wardrobe_reset::random_index(drawn.len(), seed).map_or(0, |i| drawn[i])
     }
 
@@ -529,7 +529,7 @@ impl App {
             && !self.unavailable_hidden(x)
             && !x.items.iter().any(|i| cac_core::outfits::is_placeholder(*i) || worn.contains(i))
             // a card with a hidden variation stays in play: only that variation is skipped (`random_variant`, owner 12-17)
-            && x.items.iter().any(|i| !self.unavailable.contains(i) && !self.hidden.contains(i))
+            && x.items.iter().any(|i| !self.unavailable.contains(i) && !self.hidden.contains(i) && !self.random_skip.contains(i))
             // never a piece the card pictures caught showing nudity (owner 12-17), unless NSFWear is installed
             && (cac_core::addon::is_loaded() || !x.items.iter().any(|i| cac_core::bare::shows_nudity(*i)))
             && self.fits(m)

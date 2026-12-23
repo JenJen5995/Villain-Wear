@@ -79,7 +79,12 @@ impl App {
         }
     }
 
-    /// The host's dropped items; cards whose every variation is dropped are hidden (shown with the unnamed toggle).
+    /// Pieces that did not show on this body this session: Random leaves them out, their cards stay (owner 12-23).
+    pub fn set_random_skip(&mut self, items: Vec<u32>) {
+        self.random_skip = items.into_iter().collect();
+    }
+
+    /// The host's hidden items; cards whose every variation is hidden are left out (shown with the unnamed toggle).
     pub fn set_hidden_items(&mut self, items: Vec<u32>) {
         let set: std::collections::HashSet<u32> = items.into_iter().collect();
         if set != self.hidden {

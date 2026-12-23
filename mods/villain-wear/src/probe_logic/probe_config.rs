@@ -45,9 +45,6 @@ pub struct ProbeConfig {
     /// the first dress puts on / takes off only the pieces that differ (`single_plan`); whole outfits stay for the first
     /// dress, Reset, whole-look previews, the parlor copy and as fallback. Off: every change is a whole outfit.
     pub dress_single: bool,
-    /// `auto_hide = on|off` (default off, owner 12-11: "the auto-hide function isn't working properly"): items the game
-    /// drops from the preview copy are hidden in the menu and remembered in villain-wear-dropped.tsv. Off: only logged.
-    pub auto_hide: bool,
     /// `model_swap = on` (needs VISE): the model list's Apply becomes that model where you stand (Kerosene method).
     pub model_swap: bool,
     /// `section_cam = on` (needs preview_copy): the camera frames the body part of the open section (Modmee method).
@@ -95,7 +92,6 @@ impl Default for ProbeConfig {
             preview_copy: false,
             dress_collection: true,
             dress_single: true,
-            auto_hide: false,
             model_swap: false,
             section_cam: false,
             noon: false,
@@ -244,9 +240,6 @@ impl ProbeConfig {
         }
         if let Some(v) = config_value(text, "preview_dress_single") {
             c.dress_single = matches!(v.to_ascii_lowercase().as_str(), "on" | "1" | "yes" | "true");
-        }
-        if let Some(v) = config_value(text, "auto_hide") {
-            c.auto_hide = matches!(v.to_ascii_lowercase().as_str(), "on" | "1" | "yes" | "true");
         }
         if let Some(v) = config_value(text, "probe_takeover") {
             c.takeover = matches!(v.to_ascii_lowercase().as_str(), "on" | "1" | "yes" | "true");

@@ -663,8 +663,6 @@ pub fn ui_tick(menu_open: bool, owner_input: bool) {
     let grab = RESULTS.try_lock().ok().and_then(|mut r| if r.is_empty() { None } else { Some(r.remove(0)) });
     let demand = cc::demand_snapshot();
     let refused = &u.refused;
-    // items the game dropped from every look they were tried in are hidden in the browser: no picture for them either
-    let dropped = crate::dropped::dropped_items();
     // the tattoo block waits while the Mandy parlor copy is wanted and not decided (coming, or its fit check runs)
     let parlor_wait = crate::parlor::pending_capture();
     // Lock UNWEARABLE once per tick instead of per item (queue scans thousands of items at 120 Hz).
@@ -684,9 +682,9 @@ pub fn ui_tick(menu_open: bool, owner_input: bool) {
         });
         let is_unw = |i: u32| unw_set.as_deref().is_some_and(|s| s.contains(&(i, body)));
         // the parlor copy is made only while tattoo cards are left to take (never for live browsing alone)
-        let never = |i: u32| refused.contains(&i) || dropped.contains(&i) || is_unw(i);
+        let never = |i: u32| refused.contains(&i) || is_unw(i);
         crate::parlor::CAPTURE_WANTS.store(body != 0 && u.driver.queue.tattoos_left(body, l::capture_gender(crate::probe_logic::body_of_model(body)), &never), Relaxed);
-        let skip = |i: u32| refused.contains(&i) || dropped.contains(&i) || is_unw(i) || (parlor_wait && crate::parlor::is_tattoo(i));
+        let skip = |i: u32| refused.contains(&i) || is_unw(i) || (parlor_wait && crate::parlor::is_tattoo(i));
         let inputs = l::Inputs {
             now,
             menu_open,

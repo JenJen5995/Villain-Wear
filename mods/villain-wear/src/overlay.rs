@@ -1555,16 +1555,18 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
         let hidden_now = (crate::probe_logic::UNDRAWN_REV.load(std::sync::atomic::Ordering::Relaxed), edited_body, merge_styles);
         if hidden_now != hidden_for {
             hidden_for = hidden_now;
-            let mut hide = crate::dropped::dropped_items();
+            // only what we chose to hide (owner 12-23), never a piece for failing to show once
+            let (mut hide, mut random_skip) = (Vec::new(), Vec::new());
             if !crate::model_swap::foreign_catalog() {
                 hide.extend(crate::unwearable::unwearable_on(edited_body));
-                hide.extend(crate::probe_logic::undrawn_items());
+                random_skip = crate::probe_logic::undrawn_items();
                 // one card for styles the game draws identically: the duplicates hide, the first of each stays
                 if merge_styles {
                     hide.extend(crate::usability_logic::duplicate_style_ids());
                 }
             }
             presenter.app_mut().set_hidden_items(hide);
+            presenter.app_mut().set_random_skip(random_skip);
         }
         if now.saturating_sub(last_stats) >= 5000 {
             last_stats = now;

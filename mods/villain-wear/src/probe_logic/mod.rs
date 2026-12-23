@@ -275,6 +275,11 @@ pub struct Takeover {
     newest_on: Vec<u32>,
     /// The pieces of the latest kind change, kept for the draw check of its look (`newest_on` is taken by the post).
     checked_new: Vec<u32>,
+    /// Hairstyles read back worn on this copy, each with whether it was dressed again after going missing: these draw on
+    /// this body, so one missing later lost its place or is late, and is never learned as undrawn (dexter 12-23).
+    hair_seen: Vec<(u32, bool)>,
+    /// Extra readbacks spent waiting for a hairstyle of the current look (`HAIR_WAITS`).
+    hair_waits: u8,
     /// The preview item one readback (taken `COLL_CHECK_MS` after the apply) lacked: a miss counts only when the next
     /// readback lacks it too (run 12: the worn list lacked good items while the look was still being applied).
     miss_pending: Option<(u32, u32)>,
@@ -310,10 +315,7 @@ pub struct Takeover {
     /// Applied previews whose item was missing from the worn list afterwards: (item, preview number of the last miss,
     /// misses in separate previews).
     misses: Vec<(u64, u32, u8)>,
-    /// Items missing after two separate previews, not handed to the caller yet (`take_dropped`).
-    dropped_new: Vec<(u32, u8)>,
-    /// `auto_hide` (default off): drops are logged but not handed on (`take_dropped` stays empty).
-    auto_hide: bool,
+    /// Items missing after `DROPPED_AFTER` separate previews (item, body): said once.
     dropped_all: Vec<u64>,
     /// Fur picks the game did not show on a body (never dropped, only marked: `take_unshown`).
     unshown_new: Vec<(u32, u8)>,

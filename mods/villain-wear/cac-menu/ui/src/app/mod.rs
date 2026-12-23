@@ -521,9 +521,11 @@ pub struct App {
     pub(crate) btn_flash: Option<(Btn, u64)>,
     /// Wear was used since the menu opened (Reset then also puts the player's starting outfit back).
     pub wore_this_session: bool,
-    /// Items the game dropped from every look they were tried in (host: `set_hidden_items`): their cards are hidden
+    /// Items the host chose to hide (`set_hidden_items`: the shipped unwearable list, merged styles): their cards are hidden
     /// unless unnamed items are shown too (owner 12-10 run 11: "a lot of broken masks").
     hidden: std::collections::HashSet<u32>,
+    /// Pieces Random leaves out (`set_random_skip`).
+    random_skip: std::collections::HashSet<u32>,
     pub(crate) results: Vec<usize>,
     pub(crate) cats: Vec<(String, usize)>,
     dirty: bool,

@@ -381,3 +381,105 @@ impl LogBudget {
         }
     }
 }
+
+/// A worn hair piece (hairstyle, beard, ...): its category, item and variant.
+pub type HairPiece = (u32, u32, u32);
+
+/// The hair in the title's own outfits for a lead who plays as another character. Those outfits are made on the lead, so
+/// their hair is the lead's and normally left out; hair that changes while the clothes do not was chosen at a barber or
+/// mirror and goes onto the character (owner 12-23: every change made in the title works with any model).
+#[derive(Clone, Debug, Default)]
+pub struct TitleHair {
+    /// The hair before the first choice: back to it (a barber left without buying), the choice is off.
+    base: Vec<HairPiece>,
+    last: Vec<HairPiece>,
+    clothes: Option<Vec<u32>>,
+    /// What was chosen, by category; None: shaved off.
+    pub chosen: Vec<(u32, Option<(u32, u32)>)>,
+}
+
+impl TitleHair {
+    pub const fn new() -> Self {
+        TitleHair { base: Vec::new(), last: Vec::new(), clothes: None, chosen: Vec::new() }
+    }
+
+    /// One outfit of the title: its hair, its clothes without headwear, and whether it has headwear (which may hide or
+    /// tuck hair: no choice).
+    pub fn see(&mut self, hair: Vec<HairPiece>, mut clothes: Vec<u32>, headwear: bool) {
+        clothes.sort_unstable();
+        let of = |v: &[HairPiece], cat: u32| v.iter().find(|p| p.0 == cat).map(|p| (p.1, p.2));
+        if self.clothes.is_none() {
+            self.base = hair.clone();
+        } else if self.clothes.as_ref() == Some(&clothes) {
+            let mut cats: Vec<u32> = self.last.iter().chain(&hair).map(|p| p.0).collect();
+            cats.sort_unstable();
+            cats.dedup();
+            for cat in cats {
+                let (old, new) = (of(&self.last, cat), of(&hair, cat));
+                let tucked = |p: Option<(u32, u32)>| p.is_some_and(|p| cac_core::styles::is_headwear_hair_var(p.1));
+                let same_item = old.map(|p| p.0) == new.map(|p| p.0);
+                if old == new || (same_item && (tucked(old) || tucked(new))) || (new.is_none() && headwear) {
+                    continue;
+                }
+                self.chosen.retain(|c| c.0 != cat);
+                if new != of(&self.base, cat) {
+                    self.chosen.push((cat, new));
+                }
+            }
+        }
+        self.last = hair;
+        self.clothes = Some(clothes);
+    }
+
+    /// Another character, or hair picked in the menu: what was chosen before no longer counts.
+    pub fn forget(&mut self) {
+        self.chosen.clear();
+        self.base = self.last.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HAIR: u32 = 0x864B_03AE;
+    const BEARD: u32 = 0x7C36_89DC;
+
+    #[test]
+    fn a_barber_or_mirror_changes_the_hair_of_any_character() {
+        let mut t = TitleHair::default();
+        t.see(vec![(HAIR, 1, 9)], vec![5, 6], false);
+        assert!(t.chosen.is_empty(), "the lead's own hair is no choice");
+        t.see(vec![(HAIR, 2, 9)], vec![6, 5], false);
+        assert_eq!(t.chosen, [(HAIR, Some((2, 9)))]);
+        t.see(vec![(HAIR, 2, 9), (BEARD, 3, 9)], vec![5, 6], false);
+        assert_eq!(t.chosen, [(HAIR, Some((2, 9))), (BEARD, Some((3, 9)))]);
+        // a colour at the mirror
+        t.see(vec![(HAIR, 2, 8), (BEARD, 3, 9)], vec![5, 6], false);
+        assert!(t.chosen.contains(&(HAIR, Some((2, 8)))));
+        // left without buying: back to before
+        t.see(vec![(HAIR, 1, 9)], vec![5, 6], false);
+        assert!(t.chosen.is_empty(), "{:?}", t.chosen);
+    }
+
+    #[test]
+    fn an_outfit_a_hat_or_a_mask_is_no_hair_choice() {
+        let mut t = TitleHair::default();
+        t.see(vec![(HAIR, 1, 9)], vec![5, 6], false);
+        t.see(vec![(HAIR, 2, 9)], vec![7], false);
+        t.see(vec![(HAIR, 2, cac_core::styles::HAT_HAIR_VAR)], vec![7], true);
+        t.see(vec![], vec![7], true);
+        assert!(t.chosen.is_empty(), "{:?}", t.chosen);
+    }
+
+    #[test]
+    fn shaving_is_kept_until_something_else_is_picked() {
+        let mut t = TitleHair::default();
+        t.see(vec![(HAIR, 1, 9), (BEARD, 3, 9)], vec![5], false);
+        t.see(vec![(HAIR, 1, 9)], vec![5], false);
+        assert_eq!(t.chosen, [(BEARD, None)]);
+        t.forget();
+        t.see(vec![(HAIR, 1, 9)], vec![5], false);
+        assert!(t.chosen.is_empty());
+    }
+}

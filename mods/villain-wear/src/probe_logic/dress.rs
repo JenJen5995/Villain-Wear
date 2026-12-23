@@ -8,6 +8,8 @@ pub const COLL_ANSWER_MS: u64 = 20_000;
 pub const COLL_BASE_FAILS: u8 = 2;
 /// The worn list is compared with an applied look this long after the apply (the game's dress job runs later).
 pub const COLL_CHECK_MS: u64 = 1_000;
+/// Extra readbacks, `COLL_CHECK_MS` apart, before a hairstyle missing from the worn list counts as not shown.
+pub const HAIR_WAITS: u8 = 3;
 /// How long a look stands still before it is dressed whole once more for its colour (`recolour`).
 pub(super) const RECOLOUR_MS: u64 = 1_500;
 /// Refreshes closer than this share one re-dress of the changed pieces (`refresh_wanted`, `Post::Refresh`).

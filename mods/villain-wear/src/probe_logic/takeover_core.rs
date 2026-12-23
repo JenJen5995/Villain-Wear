@@ -2,7 +2,7 @@ use super::*;
 
 impl Takeover {
     pub fn new(items: Vec<u32>, cycle_s: u32, resident_s: u32) -> Takeover {
-        Takeover { items, idx: 0, cycle_ms: u64::from(cycle_s) * 1000, resident_ms: u64::from(resident_s) * 1000, target: None, phase: TPhase::Idle, worn_by_us: None, not_ready: 0, pinned: None, pick_seq: 0, baseline: Vec::new(), restore_failed: Vec::new(), restore_tries: Vec::new(), own_worn: Vec::new(), restore_refused: Vec::new(), restore_loading: Vec::new(), dressing: 0, shed: Vec::new(), ours: Vec::new(), undo: Vec::new(), redo: Vec::new(), base_vars: Vec::new(), pending_keep: None, displaced: Vec::new(), displaced_key: 0, preview_off: None, rebase_wait: None, pending_fn: crate::pswap::wears::dress_pending, installed_fn: || crate::pswap::INSTALLED.load(std::sync::atomic::Ordering::Acquire), start: Vec::new(), rebase_start: None, coll: false, coll_job: None, coll_applied: None, coll_seq: 0, coll_base_fails: 0, coll_dressed: false, coll_off: None, coll_stalled: false, coll_check: None, coll_pairs: None, single_off: None, whole_next: None, single_swap: Vec::new(), newest_on: Vec::new(), checked_new: Vec::new(), miss_pending: None, catalog: None, slot_seen: Vec::new(), preview_no: 0, colour_redone: None, recolour: None, renew: Vec::new(), recoloured: Vec::new(), refresh_wanted: false, refresh_due: None, last_grillz_rev: crate::grillz_logic::tint_revision(), last_grillz_reapply_ms: 0, misses: Vec::new(), dropped_new: Vec::new(), auto_hide: false, dropped_all: Vec::new(), unshown_new: Vec::new(), look_key: 0, target_key: 0, book: Vec::new(), pick_style: None, hat_hair: None, headwear_hair: None, prefetched: None, parlor_shown: false, addon_tab_shown: false, mask_hide_tab_shown: false, capture_updo_shown: false, capture_shirtless_shown: false, parlor: None, parlor_target: false, parlor_refused: None, place: None }
+        Takeover { items, idx: 0, cycle_ms: u64::from(cycle_s) * 1000, resident_ms: u64::from(resident_s) * 1000, target: None, phase: TPhase::Idle, worn_by_us: None, not_ready: 0, pinned: None, pick_seq: 0, baseline: Vec::new(), restore_failed: Vec::new(), restore_tries: Vec::new(), own_worn: Vec::new(), restore_refused: Vec::new(), restore_loading: Vec::new(), dressing: 0, shed: Vec::new(), ours: Vec::new(), undo: Vec::new(), redo: Vec::new(), base_vars: Vec::new(), pending_keep: None, displaced: Vec::new(), displaced_key: 0, preview_off: None, rebase_wait: None, pending_fn: crate::pswap::wears::dress_pending, installed_fn: || crate::pswap::INSTALLED.load(std::sync::atomic::Ordering::Acquire), start: Vec::new(), rebase_start: None, coll: false, coll_job: None, coll_applied: None, coll_seq: 0, coll_base_fails: 0, coll_dressed: false, coll_off: None, coll_stalled: false, coll_check: None, coll_pairs: None, single_off: None, whole_next: None, single_swap: Vec::new(), newest_on: Vec::new(), checked_new: Vec::new(), hair_seen: Vec::new(), hair_waits: 0, miss_pending: None, catalog: None, slot_seen: Vec::new(), preview_no: 0, colour_redone: None, recolour: None, renew: Vec::new(), recoloured: Vec::new(), refresh_wanted: false, refresh_due: None, last_grillz_rev: crate::grillz_logic::tint_revision(), last_grillz_reapply_ms: 0, misses: Vec::new(), dropped_all: Vec::new(), unshown_new: Vec::new(), look_key: 0, target_key: 0, book: Vec::new(), pick_style: None, hat_hair: None, headwear_hair: None, prefetched: None, parlor_shown: false, addon_tab_shown: false, mask_hide_tab_shown: false, capture_updo_shown: false, capture_shirtless_shown: false, parlor: None, parlor_target: false, parlor_refused: None, place: None }
     }
 
     /// The character the next stand-in edits (the look book's key; 0 = no book: start from what it wears). A stand-in
@@ -90,19 +90,9 @@ impl Takeover {
         self.catalog = Some(f);
     }
 
-    /// Items found dropped since the last call (missing from the worn list after DROPPED_AFTER separate previews).
-    /// Each with the body it was dropped on (`body_byte`): a piece refused on one body stays on the other.
-    pub fn set_auto_hide(&mut self, on: bool) {
-        self.auto_hide = on;
-    }
-
     /// Items the takeover could not wear (skipped, misfit, dropped) since the last call, for the menu's WORN badge.
     pub fn take_wear_refused() -> Vec<u32> {
         std::mem::take(&mut *WEAR_REFUSED.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    pub fn take_dropped(&mut self) -> Vec<(u32, u8)> {
-        std::mem::take(&mut self.dropped_new)
     }
 
     /// Fur items (or any crossfit apply) the game did not show on a body since the last call: marked in the menu, never
@@ -269,6 +259,7 @@ impl Takeover {
             return;
         }
         self.pick_seq = seq;
+        forget_undrawn(&[item]); // chosen again: tried again
         let current = match self.phase {
             TPhase::Requesting { item, .. } | TPhase::Showing { item, .. } => Some(item),
             _ => None,
@@ -484,6 +475,7 @@ impl Takeover {
                         self.push_base(b, v);
                     }
                     self.newest_on = on.iter().map(|(i, _)| *i).collect();
+                    forget_undrawn(&self.newest_on);
                     self.pinned = None;
                     self.pending_keep = None;
                     self.phase = TPhase::Idle;

@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering:
 use super::hook::{self, Patch, Regs};
 use super::mem;
 use super::settings::{self, Wardrobe};
+use crate::wears_logic::TitleHair;
 
 fn say(text: std::fmt::Arguments) {
     // One formatting pass (the prefix included), not a String and then a second copy of it in `super::log`.
@@ -894,6 +895,9 @@ impl Lead {
         let kind = mem::u8(appearance as usize + 8);
         let composed = kind.is_some_and(|k| k & 0xf == 3);
         if !self.wearing() {
+            if composed {
+                is_save_outfit(self.index, appearance);
+            }
             // The way back. Lucia's: a composed outfit that holds none of her own body (made
             // while she wore another character) is replaced by her own default look.
             //
@@ -1002,7 +1006,13 @@ impl Lead {
                 let owners = pieces.as_ref().is_some_and(|p| owners_outfit(self.index, p));
                 // a home wardrobe or trunk outfit made on Lucia's own base while she plays as someone else: its
                 // clothes go onto the worn character (Bandaid 0.0.3 handoff); the worn look when that fails
-                if hers && !owners && !self.body_theirs() && mode == settings::wardrobe(self.index) {
+                // Jason's the same, but for the save's own outfit at a load: his character's look stays then
+                let his = self.index == 1 && pieces.as_ref().is_some_and(|p| p.iter().any(|(c, _)| crate::appearance_logic::JASON_BODY.contains(c)));
+                let saves = is_save_outfit(self.index, appearance);
+                if (hers || his) && !owners {
+                    see_title_hair(self.index, pieces.as_deref().unwrap_or_default());
+                }
+                if (hers || (his && !saves)) && !owners && !self.body_theirs() && mode == settings::wardrobe(self.index) {
                     if let Some(look) = pieces.as_deref().and_then(|p| wardrobe_look(self, appearance, p)) {
                         return Some(look);
                     }
@@ -1770,6 +1780,10 @@ const EYE_LOOKS_MAX: usize = 6;
 /// (fault-guarded), zeros `dress_retry`, and clears per-session hook trackers before save-load teardown.
 pub fn on_save_load() {
     crate::dress_gate::clear();
+    for (hair, first) in TITLE_HAIR.iter().zip(&SAVE_OUTFIT) {
+        *hair.lock().unwrap_or_else(|e| e.into_inner()) = TitleHair::default();
+        first.store(0, Relaxed);
+    }
     GATE_SEEN.store(0, Relaxed);
     GATE_PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
     *GATE_REPAIR.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1994,17 +2008,63 @@ fn cat_of(base: usize, item: u32) -> Option<u32> {
     }
 }
 
+static TITLE_HAIR: [Mutex<TitleHair>; settings::LEADS] = [const { Mutex::new(TitleHair::new()) }; settings::LEADS];
+/// Each lead's first whole outfit since the load (its first 8 bytes): the save's own, not one chosen now.
+static SAVE_OUTFIT: [AtomicU64; settings::LEADS] = [const { AtomicU64::new(0) }; settings::LEADS];
+
+/// Notes a whole outfit the title puts on lead `index`; true for the save's own.
+fn is_save_outfit(index: usize, appearance: u64) -> bool {
+    let Some(a) = mem::u64(appearance as usize).filter(|a| *a != 0) else { return false };
+    SAVE_OUTFIT[index].compare_exchange(0, a, Relaxed, Relaxed).map_or_else(|first| first == a, |_| true)
+}
+
+/// Shows `TITLE_HAIR` one outfit of the title made on the lead.
+fn see_title_hair(index: usize, native: &[(u32, u32)]) {
+    let base = BASE.load(Relaxed);
+    let Ok(mut t) = TITLE_HAIR[index].try_lock() else { return };
+    let (mut hair, mut clothes, mut headwear) = (Vec::new(), Vec::new(), false);
+    for &(item, var) in native {
+        match cat_of(base, item) {
+            Some(c) if crate::appearance_logic::is_hair(c) => hair.push((c, item, var)),
+            Some(c) if crate::appearance_logic::is_person(c) => {}
+            _ if crate::catalog_category(item).is_some_and(|c| crate::probe_logic::is_headwear_cat(&c)) => headwear = true,
+            _ => clothes.push(item),
+        }
+    }
+    t.see(hair, clothes, headwear);
+}
+
+/// The hairstyle chosen at a barber or mirror for the character lead `index` plays as.
+pub fn title_hairstyle(index: usize, is_hairstyle: impl Fn(u32) -> bool) -> Option<(u32, u32)> {
+    TITLE_HAIR.get(index)?.try_lock().ok()?.chosen.iter().filter_map(|c| c.1).find(|p| is_hairstyle(p.0))
+}
+
+/// Another character, or hair picked in the menu: the barber's choice no longer counts.
+pub fn forget_title_hair(index: usize) {
+    if let Some(t) = TITLE_HAIR.get(index) {
+        t.lock().unwrap_or_else(|e| e.into_inner()).forget();
+    }
+}
+
 /// Bandaid 0.0.3 handoff, iteration 3: Lucia playing as another character picks an outfit at a home wardrobe or the
 /// car trunk. The game puts it together on Lucia's own base (her body in it), so the guard put the worn look back
 /// and the outfit was lost. Here the outfit's clothes go onto the worn character instead: the worn look's person and
 /// hair pieces (body, head, skin, hair), then every piece of the game's outfit that is neither Lucia's body nor a
-/// person or hair piece. Made once per outfit (`WARDROBE_LOOKS`); None when nothing could be made.
+/// person or hair piece. Hair picked in the menu, or chosen at a barber or mirror (`TITLE_HAIR`), goes on instead of the
+/// worn look's. Made once per outfit and hair (`WARDROBE_LOOKS`); None when nothing could be made.
 fn wardrobe_look(lead: &Lead, appearance: u64, native: &[(u32, u32)]) -> Option<u64> {
     let base = BASE.load(Relaxed);
     if base == 0 || crate::vise_link::save_loading(base) {
         return None;
     }
-    let key = (mem::u32(appearance as usize)?, mem::u32(appearance as usize + 4)?);
+    let mut hair: Vec<(u32, Option<(u32, u32)>)> = TITLE_HAIR[lead.index].try_lock().ok()?.chosen.clone();
+    if let Some(p) = crate::player_wear::picked_hairstyle(lead.key) {
+        if let Some(c) = cat_of(base, p.0).filter(|c| !hair.iter().any(|h| h.0 == *c)) {
+            hair.push((c, Some(p)));
+        }
+    }
+    let hair_key = hair.iter().fold(0u32, |k, h| h.1.map_or((0, 0), |p| p).0.rotate_left(7) ^ h.1.map_or(1, |p| p.1) ^ h.0 ^ k.rotate_left(5));
+    let key = (mem::u32(appearance as usize)?, mem::u32(appearance as usize + 4)? ^ hair_key);
     {
         let made = WARDROBE_LOOKS.try_lock().ok()?;
         if let Some(m) = made.iter().find(|m| m.0 == key) {
@@ -2021,6 +2081,8 @@ fn wardrobe_look(lead: &Lead, appearance: u64, native: &[(u32, u32)]) -> Option<
             || crate::body_split::is_body(item)
     };
     let mut pieces: Pieces = worn.iter().copied().filter(|p| identity(p.0)).collect();
+    pieces.retain(|p| !cat_of(base, p.0).is_some_and(|c| hair.iter().any(|h| h.0 == c)));
+    pieces.extend(hair.iter().filter_map(|h| h.1));
     let kept = pieces.len();
     for &p in native {
         if !LUCIA_BODY.contains(&p.0) && !crate::appearance_logic::JASON_BODY.contains(&p.0) && !identity(p.0) && !pieces.iter().any(|q| q.0 == p.0) {
@@ -2028,6 +2090,14 @@ fn wardrobe_look(lead: &Lead, appearance: u64, native: &[(u32, u32)]) -> Option<
         }
     }
     let clothes = pieces.len() - kept;
+    // the hair's variant for the hat or mask in the outfit
+    let items: Vec<u32> = pieces.iter().map(|p| p.0).collect();
+    let (_, tucked, _) = cac_core::styles::headwear_hair(&items, &mut |i| crate::catalog_category(i), &crate::headwear_hair_var);
+    for p in &mut pieces {
+        if let Some(t) = tucked.iter().find(|t| t.0 == p.0) {
+            p.1 = t.1;
+        }
+    }
     let made = if kept == 0 || clothes == 0 {
         None
     } else {
@@ -2036,7 +2106,7 @@ fn wardrobe_look(lead: &Lead, appearance: u64, native: &[(u32, u32)]) -> Option<
         make_look(&pieces, key.1 ^ 0x5a5a_0017, evicted.map(|e| e.1), false)
     };
     say(format_args!(
-        "{} wears: the game's outfit {:#010x} filed {:#010x} holds Lucia's body: its {clothes} clothing pieces go onto the worn look's {kept} person and hair pieces: {}",
+        "{} wears: the game's outfit {:#010x} filed {:#010x} holds the lead's own body: its {clothes} clothing pieces go onto the worn look's {kept} person and hair pieces: {}",
         lead.name,
         key.0,
         key.1,

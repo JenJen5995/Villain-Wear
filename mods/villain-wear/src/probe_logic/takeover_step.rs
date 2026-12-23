@@ -89,6 +89,7 @@ impl Takeover {
             if self.worn_by_us.is_none() {
                 self.baseline = s.base.clone().or_else(|| s.worn.clone()).unwrap_or_default();
                 self.own_worn = s.worn.clone().unwrap_or_default();
+                self.hair_seen.clear();
                 self.start = self.baseline.clone();
                 self.restore_failed.clear();
                 self.restore_tries.clear();

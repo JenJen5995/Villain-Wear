@@ -14,7 +14,7 @@
 use std::ffi::{c_char, c_void, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering::*};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use cac_input_pure::{raw, xinput, Action};
@@ -659,15 +659,11 @@ static RAW_MOTION_SEEN: AtomicBool = AtomicBool::new(false);
 /// leaving the game screen).
 static CONFINED_SET: AtomicBool = AtomicBool::new(false);
 
-/// Evidence for whether the OS cursor moves freely while the studio is open: decayed sums of
-/// |mouse deltas| and of |OS cursor movement| in client pixels. Free (the unclip in `on_open`
+/// Evidence for whether the OS cursor moves freely while the studio is open. Free (the unclip in `on_open`
 /// took, nothing recentres it): the drawn pointer is placed from the OS cursor's absolute
 /// position every frame, so the two can never drift apart. Held (a launcher recentres or clips
 /// it anyway): summed deltas drive the pointer, as before.
-static EVIDENCE_DELTA: AtomicI32 = AtomicI32::new(0);
-static EVIDENCE_ABS: AtomicI32 = AtomicI32::new(0);
-static EVIDENCE_DECAY_MS: AtomicU64 = AtomicU64::new(0);
-static LAST_ABS: [AtomicI32; 2] = [const { AtomicI32::new(i32::MIN) }; 2];
+static EVIDENCE: Mutex<Option<cac_input_pure::hostside::CursorEvidence>> = Mutex::new(None);
 /// Starts true: the native cursor is exposed first (confinement, arrow and
 /// ShowCursor bumps undo the engine's capture from the mod side), and the
 /// movement evidence demotes to the drawn pointer only if the cursor still
@@ -794,7 +790,12 @@ fn ll_mouse_start() {
     LL_DY.store(0, Relaxed);
     let spawned = std::thread::Builder::new().name("vw-pointer-mouse".into()).spawn(|| {
         use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+        use windows_sys::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_MOUSE_LL};
+        // The hook gets unscaled screen coordinates. The title is display-scaled, so without this GetCursorPos gives this
+        // thread scaled ones, and their difference (staxx 12-23, 125 %) throws the pointer into the corner on every move.
+        // SAFETY: a documented call; it affects this thread only.
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         // SAFETY: a low-level hook runs on this thread's message loop below; the module handle is only a label for it.
         let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(h_ll_mouse), GetModuleHandleW(std::ptr::null()), 0) };
         if hook.is_null() {
@@ -955,13 +956,9 @@ pub fn draw_own_pointer() -> bool {
             CURSOR_NUDGE.posted()
         ));
     }
-    // When the OS cursor demonstrably moves freely it is the pointer: expose the native Windows
-    // cursor and draw none of our own (owner request 2026-12-23). Until the evidence settles, and
-    // whenever a launcher holds the cursor, draw our own as before (owner 12-19: testers on
-    // VODKA 0.8.1 with frame generation off saw no cursor in beta.3, so a drawn pointer is the
-    // safe default and the native one takes over only once it is proven to move).
-    let _ = drawn;
-    !CURSOR_FREE.load(Relaxed)
+    // A cursor that moves freely is the pointer and ours stays away (owner request 2026-12-23), but only while it shows:
+    // it can be free and hidden at once (staxx 12-23, until alt-tab), and then ours is the only one to see.
+    cac_input_pure::hostside::pointer_drawn(CURSOR_FREE.load(Relaxed), drawn)
 }
 
 /// UI thread, every studio frame: logs the cursor decision once per opening, so one tester log is conclusive.
@@ -988,13 +985,20 @@ pub fn report_cursor(pos: Option<(f32, f32)>, canvas: (f32, f32), target: Option
     // SAFETY: documented call with a valid out pointer; a null window just fails.
     let ok = hwnd != 0 && unsafe { GetClientRect(hwnd as _, &mut rc) } != 0;
     let win = if ok { format!("{}x{}", rc.right - rc.left, rc.bottom - rc.top) } else { "unknown".into() };
+    // whose procedure gets the window's messages first: one in front of ours can keep WM_SETCURSOR from us
+    let front = {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWLP_WNDPROC};
+        // SAFETY: a plain query; a null window just gives 0.
+        let cur = unsafe { GetWindowLongPtrW(hwnd as _, GWLP_WNDPROC) } as usize;
+        if cur == h_window_proc as WndProcFn as usize { "ours".to_string() } else { format!("{cur:#x} of {}", crate::render::dxgi_hook::owner_name(cur)) }
+    };
     let source = match POINTER_SOURCE.load(Relaxed) {
         1 => "window raw input",
         2 => "low-level mouse hook",
         _ => "native cursor position",
     };
     crate::log(&format!(
-        "input: cursor decision: native {} (flags={:#x} shape={:#x}), own pointer drawn={}, native-is-pointer={}, hidden-state engaged={}, source={source} (hook moves {}, raw moves {}), pointer {}, window {win}, canvas {}x{}, back buffer {}",
+        "input: cursor decision: native {} (flags={:#x} shape={:#x}), own pointer drawn={}, native-is-pointer={}, hidden-state engaged={}, source={source} (hook moves {}, raw moves {}), pointer {}, window {win}, canvas {}x{}, back buffer {}, window procedure {front}, WM_SETCURSOR seen {}",
         match native {
             Some((true, ..)) => "visible",
             Some(_) => "hidden",
@@ -1002,7 +1006,7 @@ pub fn report_cursor(pos: Option<(f32, f32)>, canvas: (f32, f32), target: Option
         },
         native.map_or(0, |n| n.1),
         native.map_or(0, |n| n.2),
-        !CURSOR_FREE.load(Relaxed),
+        cac_input_pure::hostside::pointer_drawn(CURSOR_FREE.load(Relaxed), OWN_POINTER.drawn()),
         CURSOR_FREE.load(Relaxed),
         OWN_POINTER.drawn(),
         LL_MOVES.load(Relaxed),
@@ -1011,6 +1015,7 @@ pub fn report_cursor(pos: Option<(f32, f32)>, canvas: (f32, f32), target: Option
         canvas.0,
         canvas.1,
         target.map_or("unknown".to_string(), |t| format!("{}x{}", t.0, t.1)),
+        SETCURSOR_SEEN.load(Relaxed),
     ));
 }
 
@@ -1085,9 +1090,9 @@ pub fn on_open() {
     for line in &rechained {
         crate::log(&format!("input hooks: {line}"));
     }
-    if crate::truekeys_compat::detected() {
-        let _ = catch_unwind(AssertUnwindSafe(refront_window_guard));
-    }
+    // Whoever is in front, not only TrueKeys: JF PC Native Controls (native_input.dll) answers WM_SETCURSOR with no
+    // cursor while it holds the look and does not pass it on, so the Windows cursor never came back (staxx 12-23).
+    let _ = catch_unwind(AssertUnwindSafe(refront_window_guard));
     let _ = catch_unwind(AssertUnwindSafe(guard_raw_target));
     if MOUSE_BLOCK.set(true) {
         crate::probe_live::emit_ext("mouse_block", &[("state", "on".into()), ("rechained", rechained.len().to_string())]);
@@ -1101,11 +1106,7 @@ pub fn on_open() {
     CURSOR_SAID.store(false, Relaxed);
     CURSOR_REPORTED.store(false, Relaxed);
     CURSOR_REPORT_T0.store(0, Relaxed);
-    EVIDENCE_DELTA.store(0, Relaxed);
-    EVIDENCE_ABS.store(0, Relaxed);
-    EVIDENCE_DECAY_MS.store(0, Relaxed);
-    LAST_ABS[0].store(i32::MIN, Relaxed);
-    LAST_ABS[1].store(i32::MIN, Relaxed);
+    *EVIDENCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     // CURSOR_FREE deliberately survives the opening: a setup proven free last time starts in
     // native-cursor mode at once, and the evidence above flips it back within a few moves if a
     // launcher is holding the cursor this time.
@@ -1462,7 +1463,7 @@ unsafe extern "system" fn h_window_proc(hwnd: *mut c_void, msg: u32, wp: usize, 
     unsafe { CallWindowProcW(Some(std::mem::transmute::<usize, WndProcFn>(prev)), hwnd, msg, wp, lp) }
 }
 
-/// If another mod (e.g. TrueKeys's `wheel_wndproc`) subclassed the game window after `guard_window`,
+/// If another mod (TrueKeys's `wheel_wndproc`, JF PC Native Controls) subclassed the game window after `guard_window`,
 /// puts `h_window_proc` back in front and records the displaced procedure in `FRONT_PREV_WNDPROC`
 /// (leaving `PREV_WNDPROC` untouched because the displaced procedure already chains to `h_window_proc`).
 fn refront_window_guard() {
@@ -1875,30 +1876,14 @@ pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer)
     // the OS cursor stays inside the game window while the studio is open, whoever lifted the clip
     confine_cursor();
     let abs = cursor_client();
-    let abs_moved = match abs {
-        Some((x, y, _, _)) => {
-            let (lx, ly) = (LAST_ABS[0].swap(x, Relaxed), LAST_ABS[1].swap(y, Relaxed));
-            if lx == i32::MIN { 0 } else { (x - lx).abs() + (y - ly).abs() }
-        }
-        None => 0,
-    };
-    // decay the evidence a few times a second, so a mid-session change flips the verdict
-    let now = now_ms();
-    if now.saturating_sub(EVIDENCE_DECAY_MS.load(Relaxed)) >= 250 {
-        EVIDENCE_DECAY_MS.store(now, Relaxed);
-        let _ = EVIDENCE_DELTA.try_update(Relaxed, Relaxed, |v| Some(v / 2));
-        let _ = EVIDENCE_ABS.try_update(Relaxed, Relaxed, |v| Some(v / 2));
-    }
-    let delta_mag = mx.saturating_abs() + my.saturating_abs();
-    let ev_delta = EVIDENCE_DELTA.fetch_add(delta_mag, Relaxed) + delta_mag;
-    let ev_abs = EVIDENCE_ABS.fetch_add(abs_moved, Relaxed) + abs_moved;
-    if ev_abs >= 24 && ev_abs * 2 >= ev_delta {
-        if !CURSOR_FREE.swap(true, Relaxed) {
+    let verdict = abs.and_then(|(x, y, w, h)| {
+        let mut e = EVIDENCE.lock().unwrap_or_else(|e| e.into_inner());
+        e.get_or_insert_default().step(now_ms(), (mx, my), (x, y), (w, h))
+    });
+    if let Some(free) = verdict {
+        if CURSOR_FREE.swap(free, Relaxed) != free {
             HIDE_CURSOR_NEXT_MS.store(0, Relaxed);
-        }
-    } else if ev_delta >= 16 && ev_abs * 4 < ev_delta {
-        if CURSOR_FREE.swap(false, Relaxed) {
-            HIDE_CURSOR_NEXT_MS.store(0, Relaxed);
+            crate::log(if free { "input: the Windows cursor moves freely; it is the pointer" } else { "input: something holds the Windows cursor; the drawn pointer takes over" });
         }
     }
     // Free OS cursor: place the drawn pointer from its absolute position, so the two line up by

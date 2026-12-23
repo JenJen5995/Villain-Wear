@@ -1622,6 +1622,17 @@ fn in_owner_thread(s: &Swap, cur_prog: Option<usize>, cur_thread: usize, now: u6
     now.saturating_sub(s.owner_thread_seen) > OWNER_THREAD_STALE_MS
 }
 
+/// Lets go of the script of an earlier swap once nobody of it is left (played or parked): it kept Wear from taking a
+/// person tried on in any other script (9070xt 12-23). False while one is.
+fn release_idle_owner(s: &mut Swap) -> bool {
+    if s.ours != (0, 0) || s.parked != (0, 0) {
+        return false;
+    }
+    s.owner = 0;
+    s.owner_thread = 0;
+    true
+}
+
 fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
     let in_owner = in_owner_thread(s, cur, cur_thread, now);
     match s.st {
@@ -1647,7 +1658,14 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
             };
             match a {
                 Ask::BecomePed { ped, owner, ours } => {
+                    // the menu let go of the person it made, without collision: refused, it fell through the ground
+                    let take_away = || {
+                        if ours {
+                            queue_orphan(ped, owner, 0, now, 0);
+                        }
+                    };
                     if let Some(why) = swap_blocked(me, true) {
+                        take_away();
                         answer(false, false, &format!("Cannot change character right now ({}).", why.replace('_', " ")));
                         return;
                     }
@@ -1658,15 +1676,25 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
                     restore_point_before_change(s, me);
                     // a ped the menu made is touched only from the script that made it (preview_copy notes)
                     if ours && s.owner != 0 && owner != 0 && s.owner != owner {
-                        answer(false, false, "This NPC was made by another game script; play as a model from Models instead.");
-                        return;
+                        if !release_idle_owner(s) {
+                            // someone is still played from the other script: that script makes the same person itself,
+                            // and the one tried on goes in the script that made it
+                            let key = model_of(ped);
+                            take_away();
+                            note_with("asked_again", || format!("model={key:#x} made in {owner:#x}, the swap runs in {:#x}", s.owner));
+                            ask(Ask::Become(key));
+                            return;
+                        }
+                        note_with("owner_moved", || format!("to {owner:#x}"));
                     }
                     if s.owner == 0 {
                         s.owner = if owner != 0 { owner } else { cur.unwrap_or(0) };
-                        s.owner_thread = cur_thread;
+                        // this tick may run in another script than the one that made the person
+                        s.owner_thread = if cur == Some(s.owner) { cur_thread } else { 0 };
                         s.owner_thread_seen = now;
                     }
                     let Some(mut at) = snapshot(me) else {
+                        take_away();
                         answer(false, false, "Your position is unknown right now.");
                         return;
                     };
@@ -2326,6 +2354,20 @@ fn follow(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_swap_lets_another_script_wear_the_person_tried_on() {
+        let mut s = Swap::empty();
+        (s.owner, s.owner_thread) = (0x10, 0x20);
+        s.ours = (1, 2);
+        assert!(!release_idle_owner(&mut s) && s.owner == 0x10, "the played person stays with its script");
+        s.ours = (0, 0);
+        s.parked = (1, 2);
+        assert!(!release_idle_owner(&mut s) && s.owner == 0x10, "a parked one too");
+        s.parked = (0, 0);
+        assert!(release_idle_owner(&mut s));
+        assert!(in_owner_thread(&s, Some(0x30), 0x40, 0), "any script may take it now");
+    }
 
     #[test]
     fn phone_guard_fires_once_per_open_and_resets_on_close() {

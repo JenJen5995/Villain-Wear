@@ -1,6 +1,6 @@
 [package]
 name = "villain-wear-windows"
-version = "0.2.3-beta.3"
+version = "0.2.3-beta.4"
 edition = "2024"
 description = "Villain Wear for Windows: the native DLL. Shares the menu crates (../cac-menu) and the platform-free modules (../src) with the PengVIn build; only the Windows integration lives in src/ here."
 authors = ["Villain <https://github.com/Villain-GH>"]
@@ -34,6 +34,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",

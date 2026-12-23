@@ -141,6 +141,61 @@ impl Default for CursorNudge {
     }
 }
 
+/// Whether the OS cursor moves freely while the studio is open, or something holds it (a clip, a launcher that puts it
+/// back every frame). A free cursor travels on for as long as the mouse moves one way; a held one never gets further
+/// than about one frame's movement. How many pixels a mouse count is worth does not matter: that is the player's mouse
+/// speed, often well under one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CursorEvidence {
+    /// Signed sums: mouse counts, and the cursor's own movement in pixels.
+    counts: (i32, i32),
+    travel: (i32, i32),
+    /// Unsigned sums of the same.
+    counts_abs: i32,
+    moved_abs: i32,
+    /// The largest mouse movement of one frame, and the frames with any.
+    peak: i32,
+    frames: i32,
+    last: Option<(i32, i32)>,
+    decayed_ms: u64,
+}
+
+impl CursorEvidence {
+    /// One frame: the mouse counts since the last one, and the cursor's place in a client area of `size`. `Some(free)`
+    /// when the evidence decides, `None` when it says nothing new.
+    pub fn step(&mut self, now: u64, counts: (i32, i32), at: (i32, i32), size: (i32, i32)) -> Option<bool> {
+        let (dx, dy) = self.last.map_or((0, 0), |l| (at.0 - l.0, at.1 - l.1));
+        self.last = Some(at);
+        // at the edge a free cursor stops as well
+        if at.0 <= 1 || at.1 <= 1 || at.0 >= size.0 - 2 || at.1 >= size.1 - 2 {
+            *self = CursorEvidence { last: self.last, decayed_ms: now, ..Default::default() };
+            return None;
+        }
+        // fades a few times a second, so a change while the studio is open shows
+        if now.saturating_sub(self.decayed_ms) >= 250 {
+            self.decayed_ms = now;
+            for v in [&mut self.counts.0, &mut self.counts.1, &mut self.travel.0, &mut self.travel.1, &mut self.counts_abs, &mut self.moved_abs, &mut self.peak, &mut self.frames] {
+                *v /= 2;
+            }
+        }
+        let size_of = |v: (i32, i32)| v.0.saturating_abs().saturating_add(v.1.saturating_abs());
+        let add = |a: &mut (i32, i32), b: (i32, i32)| *a = (a.0.saturating_add(b.0), a.1.saturating_add(b.1));
+        add(&mut self.counts, counts);
+        add(&mut self.travel, (dx, dy));
+        self.counts_abs = self.counts_abs.saturating_add(size_of(counts));
+        self.moved_abs = self.moved_abs.saturating_add(size_of((dx, dy)));
+        self.peak = self.peak.max(size_of(counts));
+        self.frames += i32::from(counts != (0, 0));
+        let travel = size_of(self.travel);
+        if travel >= 24 && travel > self.peak.saturating_mul(2) {
+            return Some(true);
+        }
+        let still = self.moved_abs <= 2 && self.counts_abs >= 128 && self.frames >= 4;
+        let put_back = travel <= self.peak && self.frames >= 4 && size_of(self.counts) >= self.peak.saturating_mul(8).max(16);
+        (still || put_back).then_some(false)
+    }
+}
+
 /// How long the native cursor must stay hidden before the studio draws its own pointer, and stay shown before that
 /// pointer goes away again (so a cursor the nudge brings back for a frame or two never makes the two flicker).
 pub const OWN_POINTER_AFTER_MS: u64 = 250;
@@ -192,6 +247,13 @@ impl OwnPointer {
     pub fn engaged(&self) -> u32 {
         self.engaged.load(Relaxed)
     }
+}
+
+/// Whether the studio draws its own pointer: something holds the native cursor (`free` is false), or it stays hidden
+/// (`hidden`, from [`OwnPointer::update`]). A free cursor that nobody can see is not a pointer (staxx 12-23: no pointer
+/// at all until alt-tab).
+pub fn pointer_drawn(free: bool, hidden: bool) -> bool {
+    !free || hidden
 }
 
 impl Default for OwnPointer {
@@ -330,6 +392,16 @@ mod tests {
     }
 
     #[test]
+    fn a_free_but_hidden_cursor_still_gets_a_drawn_pointer() {
+        let p = OwnPointer::new();
+        assert!(!pointer_drawn(true, p.update(0, false)));
+        assert!(pointer_drawn(true, p.update(250, false)), "hidden 250 ms: ours is drawn although the cursor is free");
+        assert!(pointer_drawn(true, p.update(300, true)));
+        assert!(!pointer_drawn(true, p.update(550, true)), "the native one is back: only that one");
+        assert!(pointer_drawn(false, false), "a held cursor always gets ours");
+    }
+
+    #[test]
     fn raise_cursor_count_reaches_zero_and_reports_its_bumps() {
         for start in [-5i32, -1, 0, 3] {
             let mut count = start;
@@ -341,5 +413,56 @@ mod tests {
             assert_eq!(count, start.max(0), "start {start}: a hidden count stops at 0, a shown one is left alone");
             assert_eq!(count - bumps, start, "start {start}: the bumps undo exactly what was added");
         }
+    }
+}
+
+#[cfg(test)]
+mod cursor_evidence_tests {
+    use super::CursorEvidence;
+
+    const SIZE: (i32, i32) = (2560, 1440);
+    const MID: (i32, i32) = (1280, 720);
+
+    /// Moves the mouse `counts` a frame, turning round every 40 frames; `place(frame, x)` is where the cursor is when it
+    /// would be `x` pixels from the middle. The last verdict, starting from `free`.
+    fn run(free: bool, counts: i32, per_count: f64, place: impl Fn(i32, f64) -> (i32, i32)) -> bool {
+        let (mut e, mut x, mut free) = (CursorEvidence::default(), 0.0, free);
+        for f in 0..240 {
+            let c = if (f / 40) % 2 == 0 { counts } else { -counts };
+            x += f64::from(c) * per_count;
+            free = e.step(f as u64 * 16, (c, 0), place(f, x), SIZE).unwrap_or(free);
+        }
+        free
+    }
+
+    #[test]
+    fn a_free_cursor_is_free_at_any_mouse_speed() {
+        for per_count in [2.0, 1.0, 0.5, 0.35, 0.25, 0.15] {
+            let free = |_, x: f64| (MID.0 + x as i32, MID.1);
+            assert!(run(true, 20, per_count, free), "{per_count} stays free");
+            assert!(run(false, 20, per_count, free), "{per_count} becomes free");
+        }
+    }
+
+    #[test]
+    fn a_cursor_still_pinned_when_the_menu_opens_becomes_free() {
+        assert!(run(true, 60, 0.35, |f, x| if f < 6 { MID } else { (MID.0 + x as i32, MID.1) }));
+    }
+
+    #[test]
+    fn a_held_cursor_is_held() {
+        assert!(!run(true, 20, 1.0, |_, _| MID), "clipped to a point");
+        assert!(!run(true, 20, 1.0, |f, _| (MID.0 + if f % 2 == 0 { 20 } else { 0 }, MID.1)), "put back every other frame");
+    }
+
+    #[test]
+    fn pushing_against_the_edge_keeps_it_free() {
+        assert!(run(true, 40, 1.0, |_, _| (SIZE.0 - 1, 700)));
+    }
+
+    #[test]
+    fn a_mouse_at_rest_says_nothing() {
+        let mut e = CursorEvidence::default();
+        assert!((0..100).all(|f| e.step(f * 16, (0, 0), MID, SIZE).is_none()));
     }
 }

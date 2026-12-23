@@ -258,7 +258,6 @@ pub fn configure(base: usize, cfg_text: &str, frame_hook_on: bool) {
     crate::preview_copy::ENABLED.store(cfg.preview_copy, std::sync::atomic::Ordering::Relaxed);
     crate::coll_dress::ENABLED.store(cfg.dress_collection, std::sync::atomic::Ordering::Relaxed);
     crate::probe_logic::SINGLE_DRESS.store(cfg.dress_single, std::sync::atomic::Ordering::Relaxed);
-    crate::dropped::AUTO_HIDE.store(cfg.auto_hide, std::sync::atomic::Ordering::Relaxed);
     crate::model_swap::ENABLED.store(cfg.model_swap, std::sync::atomic::Ordering::Relaxed);
     crate::noon::ENABLED.store(cfg.noon, std::sync::atomic::Ordering::Relaxed);
     crate::noon::configure(cfg_text);
@@ -373,7 +372,6 @@ pub fn configure(base: usize, cfg_text: &str, frame_hook_on: bool) {
                 emit("takeover_armed", &[("items", cfg.takeover_items.iter().map(|i| format!("{i:08x}")).collect::<Vec<_>>().join(",")), ("cycle_s", cfg.takeover_cycle_s.to_string()), ("radius_m", TAKEOVER_RADIUS_M.to_string())]);
                 let mut t = Takeover::new(cfg.takeover_items.clone(), cfg.takeover_cycle_s, cfg.resident_s);
                 t.set_catalog(Box::new(crate::catalog_category));
-                t.set_auto_hide(cfg.auto_hide);
                 t.set_hat_hair(Box::new(crate::has_hat_hair)); // villain-wear-styles.tsv (findings/CS-wear-styles.md)
                 t.set_headwear_hair(Box::new(crate::headwear_hair_var));
                 t.set_place(Box::new(crate::parlor::place_word)); // the Mandy parlor copy's bikini piece over a tattoo
@@ -996,9 +994,6 @@ fn takeover_frame(p: &mut Probe, scene_tick: bool) {
         crate::player_wear::set_look_key(crate::preview_copy::LOOK_KEY.load(Acquire), stand_in.as_ref().map_or(0, |s| s.ped));
         crate::player_wear::publish_base(&t.wear_look()); // covered bare layers left out (hide_covered)
         crate::player_wear::publish_vars(&t.wear_vars()); // kept styles, a kept outfit's own variants, hat hair
-    }
-    for (item, body) in t.take_dropped() {
-        crate::dropped::record(item, body);
     }
     for (item, body) in t.take_unshown() {
         crate::dropped::note_unshown(item, body);

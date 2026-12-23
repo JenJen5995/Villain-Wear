@@ -437,3 +437,106 @@ fn a_female_fur_mask_is_never_dressed_whole_for_its_colour() {
     assert_eq!(r.said("takeover_material_skipped"), 0, "{:#?}", r.lines);
     crate::add_items_logic::LIVE_FUR.write().unwrap_or_else(|e| e.into_inner()).retain(|f| f.id != HEAD_FUR);
 }
+
+const HAIR: u32 = 0x4007;
+const HAIR_2: u32 = 0x5007;
+
+fn hair_catalog(i: u32) -> Option<String> {
+    match i {
+        HAIR | HAIR_2 => Some("Hairstyles".into()),
+        TOP => Some("T-Shirts & Tops".into()),
+        CORAL => Some("Pants".into()),
+        _ => None,
+    }
+}
+
+/// The lead in their own hair (`HAIR`), the copy settled.
+fn hair_run() -> Run {
+    let mut r = Run::settled(HAT, &[HEAD, TOP, SHOES, HAIR], 60);
+    r.t.set_catalog(Box::new(hair_catalog));
+    r
+}
+
+fn pick(r: &mut Run, item: u32) {
+    r.t.pinned = Some(item);
+    r.t.phase = TPhase::Idle;
+}
+
+#[test]
+fn a_hairstyle_that_shows_late_stays_on() {
+    let _g = lock();
+    // dexter, Frosty 12-23: one early readback without the hairstyle hid its card and gave the lead's own hair back
+    let mut r = hair_run();
+    let (posts, _, _) = r.counts();
+    r.calls.borrow_mut().undrawn = vec![HAIR_2];
+    pick(&mut r, HAIR_2);
+    r.run(2_000);
+    {
+        let mut c = r.calls.borrow_mut();
+        c.undrawn.clear();
+        c.wearing.retain(|&w| slot(w) != slot(HAIR_2));
+        c.wearing.push(HAIR_2);
+    }
+    r.run(5_000);
+    assert_eq!(r.said("takeover_hair_missing") + r.said("takeover_not_drawn_reverted"), 0, "{:#?}", r.lines);
+    assert!(!undrawn_items().contains(&HAIR_2), "never learned as bad");
+    let c = r.calls.borrow();
+    assert!(c.wearing.contains(&HAIR_2), "{:?}", c.wearing);
+    assert_eq!(c.posts.len(), posts, "no whole outfit: {:#?}", r.lines);
+}
+
+#[test]
+fn a_picked_hairstyle_that_never_shows_gives_the_worn_hair_back_and_is_not_banned() {
+    let _g = lock();
+    let mut r = hair_run();
+    r.calls.borrow_mut().undrawn = vec![HAIR_2];
+    pick(&mut r, HAIR_2);
+    r.run(9_000);
+    assert_eq!(r.said("takeover_hair_missing"), 0, "only the pick comes off: {:#?}", r.lines);
+    assert!(!undrawn_items().contains(&HAIR_2), "it can be picked again");
+    assert!(r.calls.borrow().wearing.contains(&HAIR), "never bald: {:?}", r.calls.borrow().wearing);
+}
+
+#[test]
+fn a_clothing_change_never_swaps_the_chosen_hairstyle_for_the_leads_own() {
+    let _g = lock();
+    let mut r = hair_run();
+    KIND_CHANGES.lock().unwrap().push((vec![HAIR], vec![(HAIR_2, 0)]));
+    r.cmd(TakeoverCmd::KindChange);
+    r.run(4_000);
+    assert!(r.t.baseline.contains(&HAIR_2) && r.calls.borrow().wearing.contains(&HAIR_2), "{:#?}", r.lines);
+    // the pants push the hair off the copy
+    r.calls.borrow_mut().displace = vec![(CORAL, HAIR_2)];
+    pick(&mut r, CORAL);
+    r.run(12_000);
+    assert!(r.t.baseline.contains(&HAIR_2) && !r.t.baseline.contains(&HAIR), "the choice stays: {:#?}", r.lines);
+    assert!(!undrawn_items().contains(&HAIR_2), "a hairstyle that was worn is never learned as bad");
+    let c = r.calls.borrow();
+    assert!(c.wearing.contains(&HAIR_2) && !c.wearing.contains(&HAIR), "{:?}", c.wearing);
+    assert_eq!(r.said("takeover_hair_missing"), 1, "dressed again once, no loop: {:#?}", r.lines);
+}
+
+#[test]
+fn a_random_hairstyle_that_never_shows_leaves_the_leads_own_hair_not_a_bald_head() {
+    let _g = lock();
+    let mut r = hair_run();
+    r.calls.borrow_mut().undrawn = vec![HAIR_2];
+    KIND_CHANGES.lock().unwrap().push((vec![HAIR], vec![(HAIR_2, 0)]));
+    r.cmd(TakeoverCmd::KindChange);
+    r.run(9_000);
+    assert_eq!(r.said("takeover_hair_missing"), 1, "{:#?}", r.lines);
+    assert!(undrawn_items().contains(&HAIR_2), "looks wear the lead's own hair for it (`coll_dress::covered`)");
+    assert_eq!(LEAD_HAIR.load(std::sync::atomic::Ordering::Relaxed), HAIR);
+    r.t.adopt_styled(Some((78, HAIR_2)), 0);
+    assert!(!undrawn_items().contains(&HAIR_2), "picked again: tried again");
+}
+
+#[test]
+fn picking_a_piece_learned_as_undrawn_tries_it_again() {
+    let _g = lock();
+    const SHIRT: u32 = 0x5eed_1008;
+    note_undrawn_cover(&[SHIRT]);
+    let mut r = hair_run();
+    r.t.adopt_styled(Some((77, SHIRT)), 0);
+    assert!(!undrawn_items().contains(&SHIRT));
+}

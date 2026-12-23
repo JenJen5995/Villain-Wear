@@ -83,7 +83,9 @@ pub(crate) fn protag_swap_body_theirs(lead: &str, key: u64) -> Result<(), String
         "jason" => 1,
         _ => return Err(format!("unknown lead `{lead}`")),
     };
-    crate::pswap::settings::set_person_body_theirs(lead_index, key)
+    crate::pswap::settings::set_person_body_theirs(lead_index, key)?;
+    crate::player_wear::forget_swapped_hair(lead_index);
+    Ok(())
 }
 
 /// Err when only the separate Protagonist Swap mod is loaded (the built-in one never started, so our settings writes would do nothing).
@@ -119,6 +121,7 @@ pub(crate) fn protag_swap_dress(id: Option<&str>) -> Result<&'static str, String
     };
     let index = usize::from(lead == "jason");
     crate::pswap::settings::set_by_id(index, id.unwrap_or(lead))?;
+    crate::player_wear::forget_swapped_hair(index);
     Ok(lead)
 }
 

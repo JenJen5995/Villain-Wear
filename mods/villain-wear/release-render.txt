@@ -17,8 +17,6 @@ jiggle = off
 skin_tone = on
 furry_aggro = off
 add_items = on
-# hides items that do not load for the body (written to villain-wear-dropped.tsv in the data folder)
-auto_hide = on
 # no look is forced on Lucia at start (code default is lucia:vicki#0); looks picked in the menu still apply
 appearance = off
 # card pictures are made locally; switch on to let Villain Wear take them

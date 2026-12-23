@@ -656,14 +656,17 @@ impl App {
             }
             return body != Gender::Female || model.gender != Gender::Male || !model.items.iter().all(|i| self.fur_no_female.contains(i));
         }
-        if self.cross_body_hair && matches!(model.category.as_str(), "Hairstyles" | "Facial Hair") {
+        let hair = matches!(model.category.as_str(), "Hairstyles" | "Facial Hair");
+        if self.cross_body_hair && hair {
             return true;
         }
         // External add-on presets are synthetic ids, not game items: they fit both bodies.
         if model.items.iter().all(|i| cac_core::addon::is_preset(*i)) {
             return true;
         }
-        model.gender.fits(body) && !model.items.iter().all(|i| self.refused.contains(i))
+        // the catalog knows each hairstyle's body; the game's own answer is asked once a session, so one early no hid a
+        // good hairstyle until the next start (dexter, Frosty 12-23)
+        model.gender.fits(body) && (hair || !model.items.iter().all(|i| self.refused.contains(i)))
     }
 
     /// The items the game refused for the loaded body (replaces the previous set; the grid rebuilds).

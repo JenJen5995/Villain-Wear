@@ -334,7 +334,7 @@ unsafe fn module_of(addr: usize) -> Option<ModuleInfo> {
     Some(ModuleInfo { lo: base, hi: base + size, name })
 }
 
-fn owner_name(addr: usize) -> String {
+pub(crate) fn owner_name(addr: usize) -> String {
     // SAFETY: only reads the loader's module list and the module's headers.
     unsafe { module_of(addr) }.map_or_else(|| "(no module)".to_string(), |m| m.name)
 }

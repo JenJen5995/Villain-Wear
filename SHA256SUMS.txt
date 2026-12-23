@@ -1,3 +1,3 @@
-4105b7b71ff013d922002e8b3fec425a9084d2e7e5ea71a214f89eceb5e9f0e6  Villain-Wear-v0.2.3-beta.3-PengVIn.tar.gz
-bef5e34e6f73dbe2462d436ea87d2084fbd39bc9d92bcc8bef511b82f863041f  Villain-Wear-v0.2.3-beta.3.zip
-20d50a28ac3e5c31d8bc7d1f6ee9614cfa2d7b193ad5f244d6d70f70dabbb079  villain-wear.dll
+da45639f43fb7ece4190bb5d4a9aa4d7765b74d8387ac5d0710147168b717f0a  Villain-Wear-v0.2.3-beta.4-PengVIn.tar.gz
+663b6082f871ff529da6ead75ea5d6bc762d3e62c00ba555cd0da502a043faee  Villain-Wear-v0.2.3-beta.4.zip
+91b710e795dbeda09b945c6bc1e3185104a94044363159a565fb047e70d0c801  villain-wear.dll

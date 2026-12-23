@@ -5,7 +5,8 @@
 //! `install-data.sh` keeps an existing one), so there is no save path that could drop comments or unknown lines.
 //! Std only. Keep `KNOWN_KEYS` in step with the readers when a key is added.
 
-/// Every key of villain-wear-render.txt that some reader in this crate (or cac-core / cac-body-pure) looks up.
+/// Every key of villain-wear-render.txt that some reader in this crate (or cac-core / cac-body-pure) looks up, and
+/// `auto_hide`, which does nothing any more but is still in the files of players who installed an older version.
 pub const KNOWN_KEYS: &[&str] = &[
     "add_items", "anim_unfreeze", "anim_wheel", "anim_wheel_key", "anim_wheel_mode", "anim_wheel_pad", "anims_file",
     "appearance", "auto_hide", "body_presets", "body_shape", "card_capture", "card_capture_all_variations",
@@ -114,7 +115,7 @@ mod tests {
         let (p, w) = ProbeConfig::parse(RELEASE);
         assert!(w.is_empty(), "{w:?}");
         assert!(!p.capture && !p.noon && !p.e0 && !p.hat && !p.force_save, "probe/diag switches");
-        assert!(p.auto_hide && p.scene && p.takeover && p.preview_copy && p.model_swap && p.section_cam);
+        assert!(p.scene && p.takeover && p.preview_copy && p.model_swap && p.section_cam);
         #[cfg(feature = "testkit")]
         {
             let (c, w) = cc::Config::parse(RELEASE);
@@ -144,7 +145,7 @@ mod tests {
         let (p, _) = ProbeConfig::parse(text);
         let d = ProbeConfig::default();
         assert_eq!(p, d, "probe config for {text:?}");
-        assert!(!p.capture && !p.noon && !p.auto_hide && !p.model_swap && !p.scene && !p.takeover);
+        assert!(!p.capture && !p.noon && !p.model_swap && !p.scene && !p.takeover);
         #[cfg(feature = "testkit")]
         assert!(!cc::Config::parse(text).0.on);
         assert_eq!(wf::Config::parse(text).0.mode, wf::Mode::Off);

@@ -144,6 +144,7 @@ impl App {
             kind_changes: Vec::new(),
             fur: HashSet::new(),
             unshown: HashSet::new(),
+            random_skip: HashSet::new(),
             unavailable: HashSet::new(),
             pack_loading: HashSet::new(),
             pack_failed: HashSet::new(),

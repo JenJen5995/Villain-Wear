@@ -430,6 +430,11 @@ fn remeshed_male_hair_fits_lucia_only_while_the_hair_pack_is_loaded() {
     let model = |app: &App, item: u32| app.models.iter().position(|m| m.items.contains(&item)).expect("listed");
     let (hair, tee) = (model(&app, 0xe944_084e), model(&app, 0x3333_0001));
     assert!(!app.fits(hair), "no hair pack: a male hair does not fit Lucia");
+    app.body = Gender::Male;
+    app.set_refused([0xe944_084e, 0x3333_0001]);
+    assert!(app.fits(hair), "the game's early no never hides a hairstyle of this body");
+    assert!(!app.fits(tee), "other pieces still follow the game's answer");
+    app.body = Gender::Female;
     app.set_cross_body_hair(true);
     assert!(app.fits(hair), "the hair pack retargets it to Lucia");
     assert!(!app.fits(tee), "clothing is not covered by the hair pack");

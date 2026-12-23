@@ -21,7 +21,7 @@ const UNDER_SUIT: [&str; 13] = [
 
 impl Takeover {
     /// An applied preview whose item the worn list did not hold: counted once per preview; DROPPED_AFTER separate
-    /// previews make it dropped (`takeover_dropped`, `take_dropped`).
+    /// previews make it dropped (`takeover_dropped`: logged and marked, its card stays in the menu).
     pub(super) fn preview_missed(&mut self, item: u32, no: u32, body: u8, log: &mut dyn FnMut(&str, &[(&str, String)])) {
         let key = u64::from(item) | (u64::from(body) << 32);
         if self.dropped_all.contains(&key) {
@@ -60,10 +60,7 @@ impl Takeover {
         if n >= DROPPED_AFTER {
             note_wear_refused(item);
             self.dropped_all.push(key);
-            if self.auto_hide {
-                self.dropped_new.push((item, body));
-            }
-            log("takeover_dropped", &[("item", format!("{item:08x}")), ("previews", n.to_string()), ("body", body.to_string()), ("hidden", if self.auto_hide { "yes" } else { "no" }.into())]);
+            log("takeover_dropped", &[("item", format!("{item:08x}")), ("previews", n.to_string()), ("body", body.to_string())]);
         }
     }
 
@@ -308,6 +305,7 @@ impl Takeover {
         // the check of the last look is over: once this one is applied the copy wears it, and the old look's pieces
         // would read as missing (owner 12-17 video: a Fox preview made the Cat body "missing" from the base look)
         self.coll_check = None;
+        self.hair_waits = 0;
         self.parlor_shown = parlor_on();
         self.addon_tab_shown = addon_tab_on();
         self.mask_hide_tab_shown = mask_hide_tab_on();
@@ -547,7 +545,7 @@ impl Takeover {
                     return self.coll_post(now, shown.map(|(i, _)| i), Post::Whole("npc_underwear"), s, dress, log);
                 }
                 // a piece just put on (a Random look, a card's kind change) that the title left off is known bad on this
-                // body: Random and the cards leave it out from now on (owner 12-17: "remove known bad items from random").
+                // body: Random leaves it out until it is picked again; its card is never hidden (owner 12-23) (owner 12-17: "remove known bad items from random").
                 // Older base pieces never are (owner 12-17: banned shorts stayed off after the menu reopened); pieces that
                 // lost their slot to a newer one already left the look before the dress (`slot_losers`)
                 if !cac_core::addon::is_loaded() && !crate::capture::is_on() && !crate::model_swap::foreign_catalog() {
@@ -568,18 +566,41 @@ impl Takeover {
                         return self.coll_post(now, shown.map(|(i, _)| i), Post::Whole("cover_missing"), s, dress, log);
                     }
                 }
-                // a hairstyle the title left off left the lead bald: it stays out, and the lead's own hair goes back on
-                // (owner 12-16: Random character gave bald NPC looks)
+                // a hairstyle the readback lacks. The worn list can be late, so it is read again first. One that never
+                // showed on this body gives way to the lead's own hair until it is picked again (owner 12-16: Random
+                // character gave bald NPC looks). One worn earlier stays the choice: the look goes on again once (dexter
+                // 12-23: hair reset when changing clothes). A picked one is left to the revert below, which takes only
+                // the pick off. A hairstyle under a hat or mask is hidden by the slot clash: nothing to do.
                 if !crate::capture::is_on() && !crate::model_swap::foreign_catalog() {
-                    let hair: Vec<u32> = missing.iter().copied().filter(|i| self.known_cat(*i).as_deref() == Some("Hairstyles")).collect();
-                    if let Some(own) = self.own_worn.iter().copied().find(|i| self.known_cat(*i).as_deref() == Some("Hairstyles") && !hair.contains(i)) {
+                    let is_hair = |i: u32| self.known_cat(i).as_deref() == Some("Hairstyles");
+                    let gone: Vec<u32> = missing.iter().copied().filter(|&i| is_hair(i)).collect();
+                    if let Some(own) = self.own_worn.iter().copied().find(|&i| is_hair(i) && !gone.contains(&i)) {
                         LEAD_HAIR.store(own, std::sync::atomic::Ordering::Relaxed);
                     }
-                    // a hairstyle under a hat or mask is hidden by the slot clash, not refused: never banned for that
+                    let worn_hair: Vec<u32> = look.iter().copied().filter(|&i| is_hair(i) && !gone.contains(&i)).collect();
+                    for i in worn_hair {
+                        self.hair_seen.retain(|h| h.0 != i);
+                        self.hair_seen.push((i, false));
+                    }
                     let headwear = look.iter().any(|i| self.known_cat(*i).is_some_and(|c| is_headwear_cat(&c)));
-                    if !headwear && note_undrawn_cover(&hair) {
-                        log("takeover_hair_missing", &[("items", item_list(&hair))]);
-                        return self.coll_post(now, shown.map(|(i, _)| i).filter(|i| !hair.contains(i)), Post::Whole("hair_missing"), s, dress, log);
+                    let known = undrawn_items();
+                    let gone: Vec<u32> = gone.into_iter().filter(|i| !headwear && !known.contains(i)).collect();
+                    if !gone.is_empty() && self.hair_waits < HAIR_WAITS {
+                        self.hair_waits += 1;
+                        self.coll_check = Some((now + COLL_CHECK_MS, shown, look));
+                        return;
+                    }
+                    let kept = gone.into_iter().filter(|i| shown.map(|s| s.0) != Some(*i));
+                    let (seen, never): (Vec<u32>, Vec<u32>) = kept.partition(|i| self.own_worn.contains(i) || self.hair_seen.iter().any(|h| h.0 == *i));
+                    let again: Vec<u32> = seen.into_iter().filter(|i| !self.hair_seen.contains(&(*i, true))).collect();
+                    let learned = note_undrawn_cover(&never);
+                    if learned || !again.is_empty() {
+                        for &i in &again {
+                            self.hair_seen.retain(|h| h.0 != i);
+                            self.hair_seen.push((i, true));
+                        }
+                        log("takeover_hair_missing", &[("never_shown", item_list(&never)), ("dressed_again", item_list(&again))]);
+                        return self.coll_post(now, shown.map(|(i, _)| i), Post::Whole("hair_missing"), s, dress, log);
                     }
                 }
                 // a single change's replaced pieces (same slot: the game did not swap them itself; other slots: left on
