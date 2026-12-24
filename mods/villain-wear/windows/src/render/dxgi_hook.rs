@@ -34,7 +34,7 @@ use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_READWRITE};
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
-use super::d3d12::{Mode, Overlay};
+use super::d3d12::{Mode, Overlay, WarmUp};
 use crate::{guard, iat, log};
 
 type HRESULT = i32;
@@ -197,6 +197,7 @@ struct State {
     /// `Overlay::present` has been called since the last release.
     used: bool,
     reported: (u32, u32),
+    warm: WarmUp,
 }
 
 struct StateCell(UnsafeCell<Option<State>>);
@@ -924,8 +925,27 @@ unsafe fn on_present(sc: *mut c_void, is_wrapper: bool) -> bool {
     let mode = current_mode();
     let queue = REGISTRY.queue_of(sc as usize).unwrap_or(0) as *mut c_void;
     let canvas = matches!(mode, Mode::Canvas);
-    if matches!(mode, Mode::Off) || (canvas && !st.reader.visible()) {
-        return true; // observing only, or the studio is closed
+    if matches!(mode, Mode::Off) {
+        return true; // observing only
+    }
+    let visible = canvas && st.reader.visible();
+    let warm_due = canvas && st.warm.step(visible);
+    if let Ok(Some(ms)) = { let o = &mut st.overlay; if o.is_warming() { guard::guarded(|| o.warm_poll()) } else { Ok(None) } } {
+        log(&format!("present: menu warm-up finished on the GPU after {ms} ms"));
+    }
+    if canvas && !visible {
+        if warm_due {
+            let overlay = &mut st.overlay;
+            match guard::guarded(|| overlay.warm_up(sc, queue)) {
+                Ok(Ok(())) => log("present: menu warm-up drawn (invisible, menu shut)"),
+                failure => {
+                    log(&format!("present: menu warm-up skipped, the first menu open sets up instead: {failure:?}"));
+                    let _ = guard::guarded(|| overlay.reset());
+                }
+            }
+            st.used = true;
+        }
+        return true; // the studio is closed
     }
     let State { overlay, reader, .. } = st;
     let result = {
@@ -1178,7 +1198,7 @@ pub fn install(mode: Mode, reader: Reader) -> Result<InstallReport, String> {
         ));
         STRIKES.reset();
         // Written once, before the first hook can run (`StateCell`).
-        *STATE.0.get() = Some(State { overlay: Overlay::new(), reader, seen_gen: u32::MAX, used: false, reported: (0, 0) });
+        *STATE.0.get() = Some(State { overlay: Overlay::new(), reader, seen_gen: u32::MAX, used: false, reported: (0, 0), warm: WarmUp::default() });
 
         let mut rep = InstallReport::default();
         let base = iat::host_base();

@@ -267,6 +267,35 @@ mod pure {
         }
     }
 
+    /// Presents of the drawn swapchain that pass before the warm-up draw (the swapchain has settled by then, and the
+    /// game is still on its loading screen).
+    pub const WARM_AFTER_PRESENTS: u32 = 30;
+
+    /// When to do the one warm-up draw (`Overlay::warm_up`): once, while the menu has never been open.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct WarmUp {
+        presents: u32,
+        done: bool,
+    }
+
+    impl WarmUp {
+        /// Once per present. True exactly once, when the warm-up draw is due; never after the menu was visible.
+        pub fn step(&mut self, menu_visible: bool) -> bool {
+            if self.done {
+                return false;
+            }
+            self.presents += 1;
+            self.done = menu_visible || self.presents >= WARM_AFTER_PRESENTS;
+            self.done && !menu_visible
+        }
+    }
+
+    /// Bytes of a tightly packed RGBA canvas; None for an empty or absurd size (D3D12 textures end at 16384).
+    pub fn canvas_bytes(w: u32, h: u32) -> Option<usize> {
+        const MAX: u32 = 16384;
+        (w > 0 && h > 0 && w <= MAX && h <= MAX).then(|| w as usize * h as usize * BYTES_PER_PIXEL as usize)
+    }
+
     /// Counters for logging.
     #[derive(Clone, Copy, Debug, Default)]
     pub struct Stats {
@@ -291,7 +320,7 @@ pub use win::Overlay;
 #[cfg(windows)]
 mod win {
     use super::pure::*;
-    use cac_render::{Frame, MAX_RECTS};
+    use cac_render::{DirtySet, Frame, MAX_RECTS};
     use core::ffi::c_void;
     use core::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -1139,6 +1168,8 @@ float4 ps_main(VSOut i) : SV_Target {
         had_canvas: bool,
         fails: u32,
         stats: Stats,
+        /// The warm-up draw still on the GPU: when it was sent and the fence value it signals.
+        warming: Option<(std::time::Instant, u64)>,
     }
 
     // SAFETY: the raw COM pointers inside are only ever used from the Present thread, behind the hook's own
@@ -1168,7 +1199,7 @@ float4 ps_main(VSOut i) : SV_Target {
     impl Overlay {
         /// No D3D calls.
         pub fn new() -> Overlay {
-            Overlay { gpu: None, shaders: Shaders::NotTried, unwrap: 0, size: None, disabled: false, present_count: 0, no_sc3: false, want_full: false, had_canvas: false, fails: 0, stats: Stats::default() }
+            Overlay { gpu: None, shaders: Shaders::NotTried, unwrap: 0, size: None, disabled: false, present_count: 0, no_sc3: false, want_full: false, had_canvas: false, fails: 0, stats: Stats::default(), warming: None }
         }
 
         pub fn backbuffer_size(&self) -> Option<(u32, u32)> {
@@ -1229,6 +1260,69 @@ float4 ps_main(VSOut i) : SV_Target {
                     Err(e)
                 }
             }
+        }
+
+        /// Draws one fully transparent menu frame, so nothing on screen changes. The first use of the menu's pipeline can
+        /// make the NVIDIA driver open another multi-GB shader cache file, which held the graphics queue for 7 s; done
+        /// here it happens on the loading screen instead of when the menu is first opened. Never disables the overlay:
+        /// on an error everything is released and the first menu draw sets itself up as it would without a warm-up.
+        ///
+        /// # Safety
+        /// As `present`.
+        pub unsafe fn warm_up(&mut self, swapchain: *mut c_void, queue: *mut c_void) -> Result<(), RenderError> {
+            if self.disabled || self.gpu.is_some() {
+                return Ok(());
+            }
+            if swapchain.is_null() || queue.is_null() {
+                return Err(RenderError::Unavailable("swapchain or queue is null"));
+            }
+            let started = std::time::Instant::now();
+            self.probe_size(swapchain);
+            let Some((w, h, bytes)) = self.size.and_then(|(w, h)| canvas_bytes(w, h).map(|b| (w, h, b))) else {
+                return Err(RenderError::Unavailable("backbuffer size"));
+            };
+            let blank: std::sync::Arc<[u8]> = vec![0u8; bytes].into();
+            let frame = Frame { w, h, pixels: &blank, pixels_arc: &blank, dirty: DirtySet::full(w, h), seq: 0, skipped: 0 };
+            let r = self.present_inner(swapchain, queue, Some(&frame), Mode::Canvas);
+            self.had_canvas = false;
+            self.want_full = false;
+            if r.is_err() {
+                self.reset();
+                return r;
+            }
+            if let Some(g) = self.gpu.as_mut() {
+                // the texture holds the blank frame, not the menu: the first real draw must upload everything
+                if let Some(t) = g.tex.as_mut() {
+                    t.valid = false;
+                }
+                self.warming = Some((started, g.fence_value));
+            }
+            Ok(())
+        }
+
+        pub fn is_warming(&self) -> bool {
+            self.warming.is_some()
+        }
+
+        /// After `warm_up`: once the GPU finished it, frees the canvas texture (a closed menu needs no video memory) and
+        /// returns how long the warm-up took in ms. None otherwise. One fence read per call while warming, else nothing.
+        ///
+        /// # Safety
+        /// As `present`.
+        pub unsafe fn warm_poll(&mut self) -> Option<u128> {
+            let (started, fence) = self.warming?;
+            let Some(g) = self.gpu.as_mut() else {
+                self.warming = None;
+                return None;
+            };
+            if g.completed() < fence {
+                return None;
+            }
+            self.warming = None;
+            if !self.had_canvas {
+                g.tex = None;
+            }
+            Some(started.elapsed().as_millis())
         }
 
         /// Sets the unwrap function for the following `present` calls (see the `unwrap` field); 0 turns it off.
@@ -1294,6 +1388,7 @@ float4 ps_main(VSOut i) : SV_Target {
         pub unsafe fn reset(&mut self) {
             self.release_gpu(500);
             self.shaders = Shaders::NotTried;
+            self.warming = None;
             self.size = None;
             self.no_sc3 = false;
             self.want_full = false;
@@ -1524,6 +1619,79 @@ float4 ps_main(VSOut i) : SV_Target {
             }
         }
     }
+
+    /// Needs a graphics card and a desktop: `cargo test warm_up_on_a_real_card -- --ignored`.
+    #[cfg(test)]
+    mod gpu_tests {
+        use super::*;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+        static IID_QUEUE: Guid = g(0x0ec870a6, 0x5d7e, 0x4c22, [0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed]);
+        static IID_FACTORY2: Guid = g(0x50c83a1c, 0xe072, 0x4c48, [0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0]);
+
+        #[test]
+        #[ignore]
+        fn warm_up_on_a_real_card() {
+            unsafe {
+                let f = |dll: &str, name: &[u8]| GetProcAddress(LoadLibraryW(wide(dll).as_ptr()), name.as_ptr()).unwrap();
+                let mk_dev: unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut *mut c_void) -> i32 = core::mem::transmute(f("d3d12.dll", b"D3D12CreateDevice\0"));
+                let mk_fac: unsafe extern "system" fn(u32, *const Guid, *mut *mut c_void) -> i32 = core::mem::transmute(f("dxgi.dll", b"CreateDXGIFactory2\0"));
+                let dev = create_com("device", |o| mk_dev(null_mut(), 0xb000, &IID_DEVICE, o)).unwrap();
+                let fac = create_com("factory", |o| mk_fac(0, &IID_FACTORY2, o)).unwrap();
+                let qd = [0u32; 4];
+                let queue = create_com("queue", |o| vcall!(dev.ptr(), 8, (*const u32, *const Guid, *mut *mut c_void) -> i32; qd.as_ptr(), &IID_QUEUE, o)).unwrap();
+                let hwnd = CreateWindowExW(0, wide("STATIC").as_ptr(), null(), 0, 0, 0, 640, 360, null_mut(), null_mut(), null_mut(), null());
+                assert!(!hwnd.is_null());
+                // DXGI_SWAP_CHAIN_DESC1: 640x360 RGBA8, 1 sample, render target, 3 buffers, stretch, flip discard
+                let scd = [640u32, 360, 28, 0, 1, 0, 0x20, 3, 0, 4, 0, 0];
+                let sc = create_com("swapchain", |o| {
+                    vcall!(fac.ptr(), 15, (*mut c_void, *mut c_void, *const u32, *const c_void, *mut c_void, *mut *mut c_void) -> i32; queue.ptr(), hwnd as *mut c_void, scd.as_ptr(), null(), null_mut(), o)
+                })
+                .unwrap();
+                let present = || assert!(vcall!(sc.ptr(), 8, (u32, u32) -> i32; 0, 0) >= 0);
+
+                let mut o = Overlay::new();
+                o.warm_up(sc.ptr(), queue.ptr()).unwrap();
+                assert!(o.is_warming() && !o.take_full_request());
+                present();
+                assert!(o.gpu.as_ref().unwrap().wait_idle(20_000));
+                assert!(o.warm_poll().is_some());
+                assert!(!o.is_warming() && o.warm_poll().is_none());
+                assert!(o.gpu.as_ref().unwrap().tex.is_none(), "no video memory kept while the menu is shut");
+                assert!(o.gpu.as_ref().unwrap().pipe.is_some(), "the pipeline is ready for the menu");
+                o.warm_up(sc.ptr(), queue.ptr()).unwrap();
+                assert!(!o.is_warming(), "a second warm-up does nothing");
+
+                // the menu opens: a frame that only says "nothing changed" must still go up whole
+                let px: std::sync::Arc<[u8]> = vec![255u8; 640 * 360 * 4].into();
+                let fr = Frame { w: 640, h: 360, pixels: &px, pixels_arc: &px, dirty: DirtySet::empty(640, 360), seq: 1, skipped: 0 };
+                o.present(sc.ptr(), queue.ptr(), Some(&fr), Mode::Canvas).unwrap();
+                present();
+                assert!(o.gpu.as_ref().unwrap().tex.as_ref().unwrap().valid);
+                assert_eq!(o.stats().full_uploads, 2);
+
+                // the menu opens while the warm-up is still on the card: the menu's texture is not taken away
+                o.reset();
+                o.warm_up(sc.ptr(), queue.ptr()).unwrap();
+                present();
+                assert!(o.gpu.as_ref().unwrap().wait_idle(20_000));
+                o.present(sc.ptr(), queue.ptr(), Some(&fr), Mode::Canvas).unwrap();
+                assert!(o.warm_poll().is_some());
+                assert!(o.gpu.as_ref().unwrap().tex.as_ref().unwrap().valid);
+                present();
+
+                // a resize during the warm-up
+                o.reset();
+                o.warm_up(sc.ptr(), queue.ptr()).unwrap();
+                o.before_resize();
+                assert!(!o.is_disabled());
+                o.warm_poll();
+                o.release();
+                drop(sc);
+                DestroyWindow(hwnd);
+            }
+        }
+    }
 }
 
 // ======================================================================================================
@@ -1657,6 +1825,49 @@ mod tests {
         assert_eq!(r.acquire(2), Some(1));
         // completion of a higher value releases every older slot
         assert_eq!(r.in_flight(4), 0);
+    }
+
+    #[test]
+    fn warm_up_is_due_once_while_the_menu_is_shut() {
+        let mut w = WarmUp::default();
+        for _ in 1..WARM_AFTER_PRESENTS {
+            assert!(!w.step(false));
+        }
+        assert!(w.step(false));
+        assert!((0..1000).all(|_| !w.step(false)), "only once");
+        // the menu was opened first: its own draw did the work, no warm-up behind an open or once-open menu
+        let mut w = WarmUp::default();
+        assert!(!w.step(false));
+        assert!(!w.step(true));
+        assert!((0..1000).all(|_| !w.step(false)));
+        // opened on the very present it was due
+        let mut w = WarmUp::default();
+        for _ in 1..WARM_AFTER_PRESENTS {
+            w.step(false);
+        }
+        assert!(!w.step(true));
+        assert!(!w.step(false));
+    }
+
+    #[test]
+    fn canvas_sizes() {
+        assert_eq!(canvas_bytes(2560, 1440), Some(2560 * 1440 * 4));
+        assert_eq!(canvas_bytes(16384, 16384), Some(1 << 30));
+        assert_eq!(canvas_bytes(0, 1440), None);
+        assert_eq!(canvas_bytes(2560, 0), None);
+        assert_eq!(canvas_bytes(16385, 1), None);
+        assert_eq!(canvas_bytes(u32::MAX, u32::MAX), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn warm_up_without_a_swapchain_is_an_error_not_a_crash() {
+        let mut o = Overlay::new();
+        unsafe {
+            assert!(o.warm_up(core::ptr::null_mut(), core::ptr::null_mut()).is_err());
+            assert_eq!(o.warm_poll(), None);
+        }
+        assert!(!o.is_disabled());
     }
 
     #[test]
