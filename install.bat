@@ -84,17 +84,20 @@ copy /y "%~dp0villain-wear.dll" "%TARGET%\villain-wear.dll" >nul || (
     pause
     exit /b 1
 )
+rem the release zip has the fur folders beside this file, a copy of the repository has them in mods\villain-wear
+set "FURSRC=%~dp0"
+if not exist "%FURSRC%villain-wear-meshpatch-fur\index.tsv" set "FURSRC=%~dp0mods\villain-wear\"
 rem the fur remesh (HD fursuit fit on both bodies) is read from this folder beside the DLL
-if exist "%~dp0villain-wear-meshpatch-fur\index.tsv" (
-    xcopy /e /i /y /q "%~dp0villain-wear-meshpatch-fur" "%TARGET%\villain-wear-meshpatch-fur" >nul || (
+if exist "%FURSRC%villain-wear-meshpatch-fur\index.tsv" (
+    xcopy /e /i /y /q "%FURSRC%villain-wear-meshpatch-fur" "%TARGET%\villain-wear-meshpatch-fur" >nul || (
         echo ERROR: Failed to copy the villain-wear-meshpatch-fur folder. Make sure the game is closed.
         pause
         exit /b 1
     )
 )
 rem the female fur copies (fursuits fitted to Lucia) are read from this folder beside the DLL
-if exist "%~dp0villain-wear-furcopies\copies.tsv" (
-    xcopy /e /i /y /q "%~dp0villain-wear-furcopies" "%TARGET%\villain-wear-furcopies" >nul || (
+if exist "%FURSRC%villain-wear-furcopies\copies.tsv" (
+    xcopy /e /i /y /q "%FURSRC%villain-wear-furcopies" "%TARGET%\villain-wear-furcopies" >nul || (
         echo ERROR: Failed to copy the villain-wear-furcopies folder. Make sure the game is closed.
         pause
         exit /b 1

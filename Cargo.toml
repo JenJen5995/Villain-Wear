@@ -1,18 +1,6 @@
 [workspace]
 resolver = "3"
-members = [
-    "crates/*",
-    "apps/*",
-    "mods/cheat-menu",
-    "mods/kerosene",
-    "mods/radio-volume",
-    "mods/spotify-radio",
-    "mods/sdk",
-    "mods/villain-wear",
-    "mods/villain-wear/cac-menu/*",
-    "mods/vise-bridge",
-    "mods/wasted-extender",
-]
+members = ["crates/pengvin-mod", "mods/villain-wear", "mods/villain-wear/cac-menu/*"]
 # Fixtures are standalone crates built on demand by integration tests;
 # example-mod stays standalone to demonstrate out-of-tree native mod builds.
 exclude = ["tests/fixtures", "mods/example-mod"]

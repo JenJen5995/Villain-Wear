@@ -165,7 +165,7 @@ PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn 
 All item catalogs, wear styles, fur palettes, the story cast, animations and the 1.0.2.1 native table are built into `villain-wear.dll` and `libvillain_wear.so`, so you don't need VISE or catalog files. The only extras are the fursuit fit folder that ships with it and the optional card pictures.
 
 ## Source code
-The full v0.2.3-beta.5 Rust source tree (`mods/villain-wear`, `crates/pengvin-mod`, `Cargo.toml`, `build.sh`, `Containerfile`, `PROVENANCE.txt`) lives directly in this repository, and the corresponding source archive is also attached to each release. From **0.2.2-alpha.1** on it is one archive for both systems, `villain-wear-<version>-source.tar.gz`: the tree both binaries were built from, with `build.sh` (a container build for the portable Linux `.so`), `PROVENANCE.txt` (commit, build steps, binary hashes), `LICENSE` and the third-party license texts. Check it against `SHA256SUMS-source.txt` on that release.
+The full Rust source tree (`mods/villain-wear`, `crates/pengvin-mod`, `Cargo.toml`, `build.sh`, `Containerfile`, `PROVENANCE.txt`) lives directly in this repository, and the corresponding source archive is also attached to each release. From **0.2.2-alpha.1** on it is one archive for both systems, `villain-wear-<version>-source.tar.gz`: the tree both binaries were built from, with `build.sh` (a container build for the portable Linux `.so`), `PROVENANCE.txt` (commit, build steps, binary hashes), `LICENSE` and the third-party license texts. Check it against `SHA256SUMS-source.txt` on that release.
 
 **v0.2.1** shipped one archive per system:
 

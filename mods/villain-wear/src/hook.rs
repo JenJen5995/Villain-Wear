@@ -867,6 +867,8 @@ mod thunk_tests {
         assert_eq!(unsafe { f(0x1234_5000) }, 0x1234_5007);
         assert_eq!(SEEN_ARG.load(std::sync::atomic::Ordering::SeqCst), 0x1234_5000);
 
+        // the bytes checked below are on this thread's stack, which an older snapshot may not hold
+        crate::mem::read_snapshot_now();
         let long_prologue = [0x90u8; 19];
         // Null ff 25 target rejected
         let mut null_abs = [0u8; 19];

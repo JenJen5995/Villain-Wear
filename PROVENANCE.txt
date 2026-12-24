@@ -9,12 +9,14 @@ Source revision
   commit       : ec391e92917a94078f15550fb7b059bb20a7d809
   subject      : feat(villain-wear): the whole look comes back after a restart or a load
   this archive : git archive of that commit, paths mods/villain-wear, crates/pengvin-mod, LICENSE,
-                 Cargo.lock, rust-toolchain.toml, rustfmt.toml, clippy.toml (with
-                 mods/villain-wear/data/villain-wear-furcopies excluded); plus the files listed
-                 under "Added for publication". No file from the commit is edited.
+                 rust-toolchain.toml, rustfmt.toml, clippy.toml; plus the files listed under
+                 "Added for publication". The only edit to a file from the commit is in
+                 mods/villain-wear/src/hook.rs: one test reads the memory map again first.
   Cargo.toml   : NOT the original root manifest. Only the members list is reduced to
                  crates/pengvin-mod, mods/villain-wear, mods/villain-wear/cac-menu/*; every other
                  line is copied verbatim from the commit's root Cargo.toml.
+  Cargo.lock   : the commit's lock file cut down by Cargo to the packages these members use, with
+                 the same versions, so that builds with --locked work.
 
 Binaries this corresponds to (GitHub release v0.2.3-beta.7 of Villain-GH/Villain-Wear)
   Linux   Villain-Wear-v0.2.3-beta.7-PengVIn.tar.gz : villain-wear/libvillain_wear.so
@@ -39,14 +41,14 @@ How to build
   strings differ; verify/compare-elf.py compares the Linux .so section by section.
 
 Added for publication
-  Cargo.toml (minimal workspace, see above), .cargo/config.toml, Containerfile, build.sh,
+  Cargo.toml and Cargo.lock (see above), .cargo/config.toml, .github/workflows/ci.yml,
+  Containerfile, build.sh, mods/villain-wear/villain-wear-meshpatch-fur/ and
+  mods/villain-wear/villain-wear-furcopies/ (fursuit fit data that ships in the binary packages,
+  read at run time, not compiled into the binaries),
   PROVENANCE.txt, THIRD-PARTY-LICENSES.txt, RUST-STD-COPYRIGHT.txt, verify/compare-elf.py,
   CONTENTS.sha256.
 
 Not in this archive
-  - villain-wear/villain-wear-meshpatch-fur/ and villain-wear/villain-wear-furcopies/
-    (fur payload shipped in the binary packages): generated data, read at run time, not compiled
-    into the binaries.
   - The rest of the PengVIn launcher, a separate project with its own source.
 
 Checksums
