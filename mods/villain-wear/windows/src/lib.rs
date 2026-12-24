@@ -87,6 +87,8 @@ mod player_wear_logic;
 mod model_swap;
 #[path = "../../src/lead_inventory.rs"]
 mod lead_inventory;
+#[path = "../../src/kept_look_logic.rs"]
+mod kept_look_logic;
 #[path = "../../src/target.rs"]
 mod target;
 #[path = "../../src/target_logic.rs"]

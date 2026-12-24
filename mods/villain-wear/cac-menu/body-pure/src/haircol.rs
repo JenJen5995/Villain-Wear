@@ -489,6 +489,19 @@ pub fn commit_wear(lead: usize) -> bool {
 
 // ------------------------------------------------------------------------------------------ the game's tables
 
+/// The title gave the lead another hair colour (a salon, a mirror): the menu's hair colour no longer covers it. True
+/// when there was one.
+pub fn title_coloured(lead: usize) -> bool {
+    let mut g = lock();
+    if lead >= LEADS || !g.leads[lead].worn[0].on {
+        return false;
+    }
+    g.leads[lead].worn[0].on = false;
+    g.leads[lead].kept[0].on = false;
+    g.rev += 1;
+    true
+}
+
 /// Ramp table node (Modmee haircol_game.inc, read from the game's look-up 0x76A8F0 and its node allocation
 /// 0x1E46C53): 0x110 bytes, key at +0, record at +0x10, next at +0x100.
 pub const RAMP_NODE: usize = 0x110;

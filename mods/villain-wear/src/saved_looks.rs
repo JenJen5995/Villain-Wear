@@ -427,6 +427,8 @@ const RESET_STATE: &[&str] = &[
     "villain-wear-mat-colours",
     "villain-wear-appearance",
     "villain-wear-saved-outfit-",
+    "villain-wear-hairstyle",
+    "villain-wear-worn",
 ];
 
 /// Copies the state files Full reset changes into a new `villain-wear-before-reset/<unix seconds>/`; the count copied.

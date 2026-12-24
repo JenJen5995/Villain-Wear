@@ -243,29 +243,6 @@ pub fn parse_original(text: &str) -> Option<Vec<(u32, u32)>> {
     (v.len() >= 5 && v.len() <= 300 && crate::fitness::has_valid_anatomy(&v)).then_some(v)
 }
 
-/// A save-load ended (the event, not a timer): true once on the tick `loading` goes from true to false. `was` is the
-/// caller's memory of the last tick.
-pub fn load_just_ended(was: &mut bool, loading: bool) -> bool {
-    let ended = *was && !loading;
-    *was = loading;
-    ended
-}
-
-/// Whether the loaded save is the one the last Wear was made in: it still holds every piece that Wear left with the
-/// wardrobe (`kept`). Another save (Discord 12-20: a chaos save's look followed a player into their story save, and
-/// Reset would not take it off) does not, and gets none of that Wear's live-only pieces put back.
-pub fn same_save(kept: &[u32], save_look: &[u32]) -> bool {
-    kept.iter().all(|k| save_look.contains(k))
-}
-
-/// The look the title keeps after a load plus the pieces only the live dress held, sorted, no repeats.
-pub fn with_live_only(worn: &[u32], live_only: &[u32]) -> Vec<u32> {
-    let mut v: Vec<u32> = worn.iter().chain(live_only).copied().filter(|i| *i != 0).collect();
-    v.sort_unstable();
-    v.dedup();
-    v
-}
-
 /// The look for the live apply: no zero ids, no repeats, sorted (the collection takes it as it is).
 pub fn live_look(look: &[u32]) -> Vec<u32> {
     let mut v: Vec<u32> = look.iter().copied().filter(|i| *i != 0).collect();
@@ -587,29 +564,6 @@ mod tests {
         assert_eq!(parse_original(&encode_original(&ok[..4])), None);
         assert_eq!(parse_original("# x\nnot a look\n"), None);
         assert_eq!(parse_original(""), None);
-    }
-
-    #[test]
-    fn load_end_is_an_edge_once() {
-        let mut was = false;
-        assert!(!load_just_ended(&mut was, false));
-        assert!(!load_just_ended(&mut was, true));
-        assert!(!load_just_ended(&mut was, true));
-        assert!(load_just_ended(&mut was, false));
-        assert!(!load_just_ended(&mut was, false));
-    }
-
-    #[test]
-    fn live_only_pieces_go_back_only_into_the_save_they_were_worn_in() {
-        assert!(same_save(&[1, 2], &[2, 9, 1]), "the same save, reloaded");
-        assert!(!same_save(&[1, 2], &[2, 9]), "another save: the last Wear's piece 1 is not there");
-        assert!(same_save(&[], &[5]), "nothing kept: nothing tells the saves apart");
-    }
-
-    #[test]
-    fn live_only_pieces_join_the_worn_look() {
-        assert_eq!(with_live_only(&[3, 1, 0], &[2, 3]), vec![1, 2, 3]);
-        assert_eq!(with_live_only(&[], &[]), Vec::<u32>::new());
     }
 
     #[test]

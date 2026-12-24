@@ -55,6 +55,7 @@ mod player_wear;
 mod player_wear_logic;
 mod model_swap;
 mod lead_inventory;
+mod kept_look_logic;
 mod target;
 mod target_logic;
 mod kero_npc;
