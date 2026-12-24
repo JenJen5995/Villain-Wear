@@ -429,4 +429,14 @@ mod tests {
         let p2 = decode_pos(&hdr, out[2]);
         assert!(p2[0] > pos[2][0] + 0.001, "cheekbone should move outward: {} vs {}", p2[0], pos[2][0]);
     }
+
+    #[test]
+    fn only_a_face_shaped_mesh_has_landmarks() {
+        // a flat sheet and a body-sized piece in the same vertex format are no heads
+        let sheet: Vec<[f64; 3]> = (0..2000).map(|i| [f64::from(i % 50) * 0.01, 0.0, f64::from(i / 50) * 0.01]).collect();
+        assert!(detect_landmarks(&sheet).is_none());
+        let body: Vec<[f64; 3]> = (0..2000).map(|i| [0.0, if i == 0 { -0.3 } else { 0.0 }, f64::from(i) * 0.001]).collect();
+        assert!(detect_landmarks(&body).is_none());
+        assert!(detect_landmarks(&sheet[..900]).is_none(), "too few vertices");
+    }
 }

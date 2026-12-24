@@ -103,6 +103,14 @@ impl App {
         }
     }
 
+    /// The lead edited is Jason. Not the body on screen: Lucia may play as a man.
+    pub fn edited_lead_male(&self) -> bool {
+        match self.target_view.current {
+            Some(ts::Current::Lead { male, .. }) => male,
+            _ => self.body == Gender::Male,
+        }
+    }
+
     pub(super) fn target_action(&mut self, a: ts::Action) {
         match a {
             ts::Action::SwapLead => {
@@ -112,7 +120,7 @@ impl App {
                 }
                 self.target_asked = Choice::Me;
                 self.push_target_ask(TargetAsk::SwapLead);
-                self.note(&format!("Switching to {}...", if self.body == Gender::Male { "Lucia" } else { "Jason" }), Tone::Active);
+                self.note(&format!("Switching to {}...", if self.edited_lead_male() { "Lucia" } else { "Jason" }), Tone::Active);
             }
             ts::Action::KeepNpc => {
                 self.push_target_ask(TargetAsk::KeepNpc);

@@ -34,7 +34,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 - **Windows:** one drop-in plugin, **`villain-wear.dll`**, for most Windows launchers. It loads from the launcher's `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
 - **Linux:** a native PengVIn mod, **`libvillain_wear.so`**, switched on in the PengVIn Launcher's **Mods** tab.
 
-**Download** the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** (v0.2.3-beta.5) or the **[stable release](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.2)** (v0.2.2).
+**Download** the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** (v0.2.3-beta.5), the **[newest beta](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.3-beta.6)** (v0.2.3-beta.6) or the **[stable release](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.2)** (v0.2.2).
 
 | System | File |
 |---|---|

@@ -1321,13 +1321,6 @@ pub fn tick() {
                     // the other lead (owner 12-11): a copy of THEIR model stands in the player's place, dressed to their
                     // own outfit (read from their real ped), their variants from that ped
                     let (model, source, base_src, base_ped) = if kind == Kind::Partner {
-                        if crate::model_swap::playing_other() {
-                            if c.model != 0 {
-                                let _ = gcall(crate::target::nat::SET_MODEL_AS_NO_LONGER_NEEDED, &[c.model]);
-                                *c = NO_COPY;
-                            }
-                            return crate::target::refuse(kind, "switch back to your own character first");
-                        }
                         match crate::target::resolve_partner(me) {
                             Err(why) => {
                                 if c.model != 0 {

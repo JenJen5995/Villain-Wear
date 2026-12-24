@@ -135,9 +135,9 @@ fn lead_name(male: bool) -> &'static str {
     if male { "Jason" } else { "Lucia" }
 }
 
-/// The swap button's label: the lead not edited now ("Edit Lucia" while Jason is edited). None while a person is played.
-pub fn swap_label(edited_male: bool, playing_npc: bool) -> Option<String> {
-    (!playing_npc).then(|| format!("Edit {}", lead_name(!edited_male)))
+/// The swap button's label: the lead not edited now ("Edit Lucia" while Jason is edited).
+pub fn swap_label(edited_male: bool) -> String {
+    format!("Edit {}", lead_name(!edited_male))
 }
 
 /// One line under the selector: what is edited and what happens to it.
@@ -221,7 +221,8 @@ pub const ACTION_SLOTS: usize = 8;
 /// Stay Undressed on the second; the NPC copy buttons last.
 pub fn actions(asked: Choice, v: &TargetView) -> [Option<Action>; ACTION_SLOTS] {
     if v.playing_npc {
-        return [Some(Action::PlayBack), None, None, None, None, None, None, None];
+        // the other lead stays editable: going back is not needed for it, and takes the person off
+        return [Some(Action::PlayBack), Some(Action::SwapLead), None, None, None, None, None, None];
     }
     match asked {
         Choice::Me => [
@@ -241,7 +242,7 @@ pub fn actions(asked: Choice, v: &TargetView) -> [Option<Action>; ACTION_SLOTS] 
 
 pub fn action_label(a: Action, edited_male: bool, played: Option<Gender>) -> String {
     match a {
-        Action::SwapLead => swap_label(edited_male, false).unwrap_or_default(),
+        Action::SwapLead => swap_label(edited_male),
         Action::KeepNpc => "Keep NPC".into(),
         Action::PlayNpc => "Play as NPC".into(),
         Action::PlayBack => format!("Back to {}", played.map_or("your character", |g| if g == Gender::Male { "Jason" } else { "Lucia" })),

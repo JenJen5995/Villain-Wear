@@ -229,7 +229,8 @@ pub(crate) fn resolve_partner(me: H) -> Result<Partner, &'static str> {
     let partner_char = partner.filter(|_| partner_exists).and_then(char_of);
     // the story character of that hash, by the game's own table: must be the same ped
     let perschar_ped = partner_char.filter(|c| *c != 0).and_then(|c| call(nat::GET_PERSISTENT_CHARACTER, &[u64::from(c)])).filter(|r| (r[0] | r[1]) != 0).and_then(|pc| call(nat::GET_PERSCHAR_PED_INDEX, &[pc[0], pc[1]])).map(|r| (r[0], r[1]));
-    let f = PartnerFacts { player: me, player_model: model_of(me), player_char: char_of(me), partner, partner_exists, partner_model, partner_char, perschar_ped };
+    let played_lead = crate::model_swap::playing_other().then(crate::model_swap::original_lead).flatten().map(|g| g == cac_core::Gender::Male);
+    let f = PartnerFacts { player: me, player_model: model_of(me), player_char: char_of(me), played_lead, partner, partner_exists, partner_model, partner_char, perschar_ped };
     let r = tl::check_partner(&f);
     let pos = partner.filter(|_| partner_exists).and_then(coords).map(tl::pos_of);
     // once per change (the preview copy asks again every tick while it waits for a script or the model)

@@ -108,6 +108,8 @@ pub struct PartnerFacts {
     pub player: H,
     pub player_model: u64,
     pub player_char: Option<u32>,
+    /// The lead the player is while playing as another person (`model_swap`); `None` = playing as themself.
+    pub played_lead: Option<bool>,
     /// VI_GET_SECONDARY_PLAYER_PED; `None` when refused or the null handle.
     pub partner: Option<H>,
     pub partner_exists: bool,
@@ -136,8 +138,8 @@ pub fn check_partner(f: &PartnerFacts) -> Result<Partner, &'static str> {
         return Err("the game named the played character as the other lead");
     }
     let Some(male) = male_of_model(f.partner_model) else { return Err("the other lead's model is not Jason's or Lucia's") };
-    // the played lead: by model, else by character hash (a played NPC has neither)
-    let me_male = male_of_model(f.player_model).or_else(|| f.player_char.and_then(male_of_char));
+    // the played lead: known while they play as another person, else by model, else by character hash
+    let me_male = f.played_lead.or_else(|| male_of_model(f.player_model)).or_else(|| f.player_char.and_then(male_of_char));
     match me_male {
         Some(m) if m == male => return Err("the other lead has the played lead's model"),
         Some(_) => {}
@@ -154,6 +156,46 @@ pub fn check_partner(f: &PartnerFacts) -> Result<Partner, &'static str> {
         }
     }
     Ok(Partner { ped: p, model: f.partner_model, male })
+}
+
+/// A look was put on (or taken off) lead `dressed` while the player may play as another person: whether that person comes
+/// off for it. Only for the lead who is played: the other lead's look has nothing to do with them.
+pub fn goes_back_for(dressed: Option<cac_core::Gender>, played: Option<cac_core::Gender>, playing_other: bool) -> bool {
+    playing_other && dressed == played
+}
+
+#[cfg(test)]
+mod partner_tests {
+    use super::*;
+
+    #[test]
+    fn a_look_for_the_other_lead_keeps_the_person_played() {
+        use cac_core::Gender::{Female, Male};
+        assert!(goes_back_for(Some(Female), Some(Female), true));
+        assert!(!goes_back_for(Some(Male), Some(Female), true));
+        assert!(!goes_back_for(Some(Female), Some(Female), false), "nobody to take off");
+    }
+
+    const NPC: u64 = 0x1234;
+
+    fn facts(played_lead: Option<bool>, partner_model: u64) -> PartnerFacts {
+        PartnerFacts { player: (1, 0), player_model: NPC, played_lead, partner: Some((2, 0)), partner_exists: true, partner_model, ..Default::default() }
+    }
+
+    #[test]
+    fn the_other_lead_is_found_while_a_lead_plays_as_another_person() {
+        assert_eq!(check_partner(&facts(Some(false), JASON_MODEL)).map(|p| p.male), Ok(true));
+        assert_eq!(check_partner(&facts(Some(true), LUCIA_MODEL)).map(|p| p.male), Ok(false));
+    }
+
+    #[test]
+    fn a_played_persons_own_hidden_lead_is_never_the_other_lead() {
+        assert!(check_partner(&facts(Some(false), LUCIA_MODEL)).is_err());
+        assert!(check_partner(&facts(Some(true), JASON_MODEL)).is_err());
+        assert!(check_partner(&facts(None, JASON_MODEL)).is_err(), "nobody knows who plays");
+        let other_ped = PartnerFacts { perschar_ped: Some((3, 0)), ..facts(Some(false), JASON_MODEL) };
+        assert!(check_partner(&other_ped).is_err(), "the title's story character is somebody else");
+    }
 }
 
 /// The partner's inventory may be written: its own id, never the played character's (CQ D7: stop if equal or -1).

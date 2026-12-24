@@ -171,10 +171,14 @@ fn play_as_npc_asks_first_and_back_returns() {
     assert_eq!(r.app.target_confirm_focus(), Some(ConfirmButton::Apply));
     r.key(Key::Accept);
     assert_eq!(r.app.take_target_asks(), vec![TargetAsk::PlayAsNpc]);
-    // playing: one way back
+    // playing: the way back, and the other lead without it
     r.app.set_target_view(TargetView { current: Some(Current::Lead { male: false, partner: false }), playing_npc: true, played: None, ..lead_view(false, false) });
     r.idle(2);
-    assert!(r.app.ctl_pos(Ctl::TargetAction(Action::SwapLead)).is_none(), "no lead swap while an NPC is played");
+    // Lucia plays as a man: the button still offers Jason
+    r.app.set_edited_lead(Gender::Male);
+    assert!(!r.app.edited_lead_male());
+    r.click_ctl(Ctl::TargetAction(Action::SwapLead));
+    assert_eq!(r.app.take_target_asks(), vec![TargetAsk::SwapLead], "the person played stays on");
     r.click_ctl(Ctl::TargetAction(Action::PlayBack));
     assert_eq!(r.app.take_target_asks(), vec![TargetAsk::SwitchBack]);
 }

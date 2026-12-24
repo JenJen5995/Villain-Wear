@@ -349,6 +349,8 @@ struct Swap {
     back_max_hp: i32,
     /// Pending `asplayer` snapshot captured before `take_control` on forward swap.
     pending_combat: Option<CombatSnap>,
+    /// The lead's fighting style, checked once more when the played person has settled (0 = checked, or none).
+    brawl: u32,
     /// Saved original stats of borrowed NPCs so `let_go()` restores them cleanly.
     borrowed_own: Vec<(H, OwnStats)>,
     /// Per-lead remembered EntitySwap model keys (`[0]` Lucia, `[1]` Jason; 0 = none), so civilian/secondary NPC
@@ -390,6 +392,7 @@ impl Swap {
             back_hp: 0,
             back_max_hp: 0,
             pending_combat: None,
+            brawl: 0,
             borrowed_own: Vec::new(),
             lead_models: [0, 0],
             reapply_wait_leave: None,
@@ -638,6 +641,7 @@ fn mark(s: &Swap) {
 /// Save-load teardown (called from `vise_link::on_interpret` when `SIG_LOAD == 1`): releases any loading model
 /// reference and resets all swap state so a save-load never deadlocks `BUSY`/`FOREIGN` or touches stale handles.
 pub fn on_save_load() {
+    crate::lead_inventory::end();
     if let Ok(mut q) = ASK.lock() {
         *q = None;
     }
@@ -982,7 +986,8 @@ fn poll_pending_weapons(now: u64) {
     }
 }
 
-fn apply_combat(s: &mut Swap, np: H, snap: &CombatSnap, borrowed: bool, now: u64) {
+/// `lead_inventory`: the person already has the lead's own weapons and items, none are given.
+fn apply_combat(s: &mut Swap, np: H, snap: &CombatSnap, borrowed: bool, lead_inventory: bool, now: u64) {
     if !snap.valid || !exists(np) || player() != Some(np) {
         return;
     }
@@ -1037,16 +1042,20 @@ fn apply_combat(s: &mut Swap, np: H, snap: &CombatSnap, borrowed: bool, now: u64
         let _ = invoke(nat::SET_ENTITY_HEALTH, &[np.0, np.1, want_h as u32 as u64, 0, 0, 0, 0]);
     }
     if !animal {
-        for &w in &snap.weapons {
-            start_weapon_give(np, w, now);
+        if !lead_inventory {
+            for &w in &snap.weapons {
+                start_weapon_give(np, w, now);
+            }
         }
         equip_fists(np);
     }
+    let brawl_now = invoke(nat::GET_PED_BRAWLING_STYLE, &handle_args(np)).map_or(0, |r| r[0] as u32);
+    s.brawl = if animal { 0 } else { snap.own.brawl };
     note(
         "asplayer",
         &format!(
-            "ped={:#x}:{:#x} borrowed={borrowed} animal={animal} brawl={:#x} max_hp={} weapons={}",
-            np.0, np.1, snap.own.brawl, max_h, snap.weapons.len()
+            "ped={:#x}:{:#x} borrowed={borrowed} animal={animal} brawl={:#x} (now {brawl_now:#x}) max_hp={} weapons={} (carries {} now) lead_inventory={lead_inventory}",
+            np.0, np.1, snap.own.brawl, max_h, snap.weapons.len(), carried_weapons(np).len()
         ),
     );
 }
@@ -1057,6 +1066,7 @@ fn let_go(s: &mut Swap, p: H) {
     if !exists(p) || player() == Some(p) {
         return;
     }
+    crate::lead_inventory::let_go(p);
     if let Some(o) = saved {
         if o.group != 0 {
             let _ = invoke(nat::SET_PED_RELATIONSHIP_GROUP_HASH, &[p.0, p.1, u64::from(o.group)]);
@@ -1616,6 +1626,10 @@ pub fn tick() {
             break;
         }
     }
+    // nobody of ours is played: every way there (back, a cutscene, a mission, another mod) passes here
+    if s.st == St::Idle && s.ours == (0, 0) {
+        crate::lead_inventory::end();
+    }
 }
 
 fn in_owner_thread(s: &Swap, cur_prog: Option<usize>, cur_thread: usize, now: u64) -> bool {
@@ -1883,6 +1897,11 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
                     let _ = invoke(nat::CLEAR_PED_TASKS, &[me.0, me.1, 0]);
                 }
             }
+            if b(invoke(nat::IS_PED_HUMAN, &handle_args(np))) {
+                crate::lead_inventory::lend(np, s.original);
+            } else {
+                crate::lead_inventory::end();
+            }
             take_control(np, !borrowed);
             s.st = St::Await { np, since: now, borrowed };
         }
@@ -1909,6 +1928,7 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
             }
             let old = s.ours;
             let was_borrowed = s.borrowed;
+            let lead_inventory = crate::lead_inventory::settled(np, s.original);
             if old != (0, 0) {
                 if was_borrowed {
                     let_go(s, old);
@@ -1925,7 +1945,7 @@ fn step(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
             }
             ent_bool(nat::SET_ENTITY_VISIBLE, np, true);
             if let Some(snap) = s.pending_combat.take() {
-                apply_combat(s, np, &snap, borrowed, now);
+                apply_combat(s, np, &snap, borrowed, lead_inventory, now);
             } else if !borrowed {
                 let max = invoke(nat::GET_ENTITY_MAX_HEALTH, &[np.0, np.1, 0]).map_or(0, |r| r[0] & 0xFFFF_FFFF);
                 if max > 0 {
@@ -2293,6 +2313,15 @@ fn follow(s: &mut Swap, cur: Option<usize>, cur_thread: usize, now: u64) {
     }
     if now < s.show_until && !b(invoke(nat::IS_ENTITY_VISIBLE, &handle_args(me))) {
         ent_bool(nat::SET_ENTITY_VISIBLE, me, true);
+    }
+    if s.brawl != 0 && now >= s.show_until {
+        let want = std::mem::take(&mut s.brawl);
+        let has = invoke(nat::GET_PED_BRAWLING_STYLE, &handle_args(me)).map_or(0, |r| r[0] as u32);
+        if has != want {
+            let _ = invoke(nat::SET_PED_BRAWLING_STYLE, &[me.0, me.1, u64::from(want)]);
+            let now_has = invoke(nat::GET_PED_BRAWLING_STYLE, &handle_args(me)).map_or(0, |r| r[0] as u32);
+            note("brawl_again", &format!("the title had put {has:#x} back, the lead's {want:#x} set again (now {now_has:#x})"));
+        }
     }
     // Live safety auto-reverts (cutscene, fade-out, arrest, character-switch button edge)
     if b(invoke(nat::IS_CUTSCENE_PLAYING, &[])) {

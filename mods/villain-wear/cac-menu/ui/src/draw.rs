@@ -1711,7 +1711,7 @@ impl App {
             g.text_in(&label, *r, T_BODY, Weight::Semibold, if sel && v.available { GRAPHITE } else { IVORY }, Align::Center);
             self.focus_ring(g, Ctl::Target(*c), *r, RADIUS);
         }
-        let male = self.who().0 == "Jason";
+        let male = self.edited_lead_male();
         for (a, r) in ts::actions(asked, v).iter().zip(l.target_actions.iter()) {
             let Some(a) = a else { continue };
             let hov = self.hit == Hit::Ctl(Ctl::TargetAction(*a));

@@ -45,6 +45,7 @@ pub(crate) fn configure_features(game: usize, cfg: &str, frame_hook_on: bool, sw
     // menu opening they held the script thread 83 ms and 43 ms (owner 12-18)
     crate::section_cam::place_early(game);
     crate::face_sculpt::place_early(game);
+    crate::lead_inventory::place_early(game);
     // the testkit's card capture (findings/CI), photo session and test suite; a player build has none
     crate::capture::configure(cfg);
     crate::capture::test_configure(cfg);

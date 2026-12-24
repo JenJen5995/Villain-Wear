@@ -49,11 +49,17 @@ fn read_node_ptrs(addr: usize, out: &mut [usize; 128]) -> usize {
     n
 }
 
+/// Lucia's or Jason's own LOD0 head.
 fn is_l0_head_blob(addr: usize) -> Option<HeadHeader> {
-    if (addr & 0xf) != 0 || !plain_ptr(addr) {
+    if (addr & 0xf) != 0 || !plain_ptr(addr) || mem::u64(addr)? != FM_SIG_L0 {
         return None;
     }
-    if mem::u64(addr)? != FM_SIG_L0 {
+    header_at(addr)
+}
+
+/// The header of a vertex blob in the heads' format, whoever's it is.
+fn header_at(addr: usize) -> Option<HeadHeader> {
+    if (addr & 0xf) != 0 || !plain_ptr(addr) || mem::u32(addr)? != FM_SIG_L0 as u32 {
         return None;
     }
     let mut hdr = [0u8; 0x80];
@@ -66,6 +72,8 @@ fn is_l0_head_blob(addr: usize) -> Option<HeadHeader> {
 /// Pointer levels and pointers looked at below a ped's piece models when its LOD0 head blob is searched for.
 const HEAD_WALK_LEVELS: usize = 3;
 const HEAD_WALK_MAX_SEEN: usize = 20_000;
+/// Vertices a head other than the leads' has at most.
+const OTHER_HEAD_MAX: usize = 60_000;
 
 /// MetaPed slot hash for the character head/face piece (`appearance + 0x20` list, `+0x1c`).
 const FACE_SLOT: u32 = 0xea24_b45e;
@@ -191,7 +199,22 @@ fn find_ped_head_blob(ped: usize) -> Option<(usize, HeadHeader)> {
     if let Some(hit) = walk_roots_until(&pieces.face_roots, &readable, check) {
         return Some(hit);
     }
-    walk_roots_until(&pieces.all_roots(), &readable, check)
+    if let Some(hit) = walk_roots_until(&pieces.all_roots(), &readable, check) {
+        return Some(hit);
+    }
+    // another character's head has its own vertex count, so another signature: the most detailed blob of the face piece
+    // that is shaped like a face
+    let mut best: Option<(usize, HeadHeader)> = None;
+    let _ = walk_roots_until(&pieces.face_roots, &readable, |p| {
+        if let Some(hdr) = header_at(p).filter(|h| h.count <= OTHER_HEAD_MAX && best.is_none_or(|b| h.count > b.1.count)) {
+            let pos: Option<Vec<[f64; 3]>> = read_words(p, hdr.count).map(|w| w.iter().map(|&q| fm::decode_pos(&hdr, q)).collect());
+            if pos.is_some_and(|pos| fm::detect_landmarks(&pos).is_some()) {
+                best = Some((p, hdr));
+            }
+        }
+        None::<()>
+    });
+    best
 }
 
 /// Checks whether `ped` reaches `target_head` through its `FACE_SLOT` model (or all pieces when no `FACE_SLOT` entry
@@ -254,7 +277,7 @@ struct CachedHead {
 /// the header must still be this head's and the words must be the game's own or exactly what we left. Foreign = a freed
 /// or reloaded blob: the caller drops the head and searches again. None = unreadable (treated as Foreign).
 fn verdict(h: &CachedHead) -> fm::Held {
-    if is_l0_head_blob(h.at) != Some(h.hdr) {
+    if header_at(h.at) != Some(h.hdr) {
         return fm::Held::Foreign;
     }
     match read_words(h.at, h.hdr.count) {
@@ -301,6 +324,16 @@ struct State {
     last_player_model: u64,
     last_shared_check_ms: u64,
     shared_cache: Option<(usize, bool)>,
+    /// Why the face sliders of the mesh do nothing, as last logged: (ped, why).
+    said: Option<(usize, &'static str)>,
+}
+
+/// Logs once per ped why its jaw, chin, cheek, nose and lip sliders do nothing.
+fn say_idle(st: &mut State, ped: usize, model: u64, why: &'static str) {
+    if st.said != Some((ped, why)) {
+        st.said = Some((ped, why));
+        crate::log(&format!("face_mesh: jaw, chin, cheeks, nose and lips do nothing on model {model:#018x}: {why}"));
+    }
 }
 
 const MISS_RETRY: Duration = Duration::from_secs(10);
@@ -325,7 +358,7 @@ fn appearance_array(ped: usize) -> Option<usize> {
 fn head_of(st: &mut State, ped: usize) -> Option<(usize, HeadHeader)> {
     let arr = appearance_array(ped)?;
     if let Some((p, a, at, hdr)) = st.found {
-        if p == ped && a == arr && is_l0_head_blob(at) == Some(hdr) {
+        if p == ped && a == arr && header_at(at) == Some(hdr) {
             return Some((at, hdr));
         }
     }
@@ -486,7 +519,12 @@ fn apply_to_ped(
         return;
     }
     let sig = fm::mesh_signature(vals);
-    let Some((blob_at, hdr)) = head_of(st, target_ped) else { return };
+    let Some((blob_at, hdr)) = head_of(st, target_ped) else {
+        if active {
+            say_idle(st, target_ped, target_model, "no head found that can be shaped");
+        }
+        return;
+    };
 
     // Ensure original vertex snapshot is cached
     if !st.heads.contains_key(&blob_at) {
@@ -504,8 +542,12 @@ fn apply_to_ped(
             }
         };
         let pos: Vec<[f64; 3]> = orig.iter().map(|&q| fm::decode_pos(&hdr, q)).collect();
-        let Some(lm) = fm::detect_landmarks(&pos) else { return };
-        crate::log(&format!("face_mesh: bound LOD0 head at {blob_at:#x} ({} verts)", hdr.count));
+        let Some(lm) = fm::detect_landmarks(&pos) else {
+            return say_idle(st, target_ped, target_model, "its head is not shaped as expected");
+        };
+        st.said = None;
+        let whose = if is_l0_head_blob(blob_at).is_some() { "a lead's" } else { "another character's" };
+        crate::log(&format!("face_mesh: bound {whose} LOD0 head at {blob_at:#x} ({} verts)", hdr.count));
         st.heads.insert(
             blob_at,
             CachedHead { at: blob_at, hdr, orig, pos, lm, applied_sig: Vec::new(), mine, probe: Vec::new(), last, refresh_due: false },
@@ -641,6 +683,8 @@ pub fn tick() {
         } else if let Some(target_model) = crate::face_sculpt::model_of(target_ped) {
             if fm::values_fit(vals_model, Some(target_model)) {
                 apply_to_ped(&mut st, base, target_ped, player_ped, copy_ped, target_model, &vals, now);
+            } else if fm::any_mesh_active(&vals) {
+                say_idle(&mut st, target_ped, target_model, "the sliders are set for another model");
             }
         }
     }

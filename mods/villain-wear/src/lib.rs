@@ -54,6 +54,7 @@ mod outfits_logic;
 mod player_wear;
 mod player_wear_logic;
 mod model_swap;
+mod lead_inventory;
 mod target;
 mod target_logic;
 mod kero_npc;
@@ -526,6 +527,7 @@ impl NativeMod for VillainWearMod {
         pswap::unload();
         section_cam::unload();
         item_alias::unload();
+        lead_inventory::unload();
         world_freeze::unload();
         preview_copy::unload();
         truekeys_compat::unload();

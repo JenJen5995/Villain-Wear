@@ -85,6 +85,8 @@ mod player_wear;
 mod player_wear_logic;
 #[path = "../../src/model_swap.rs"]
 mod model_swap;
+#[path = "../../src/lead_inventory.rs"]
+mod lead_inventory;
 #[path = "../../src/target.rs"]
 mod target;
 #[path = "../../src/target_logic.rs"]
@@ -386,6 +388,7 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *
         pswap::unload();
         section_cam::unload();
         item_alias::unload();
+        lead_inventory::unload();
         // the world freeze puts the world back from the next script tick, if one still runs (atomics only here)
         world_freeze::unload();
         // a parked or standing preview copy is deleted from its own script on the next tick, if one still runs

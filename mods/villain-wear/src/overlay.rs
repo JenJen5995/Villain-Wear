@@ -113,6 +113,10 @@ fn load_model_catalog() -> ModelCatalog {
             let kids = c.remove_where(|m| cac_core::people::child_signifier(m.key, &m.model, &[]).is_some() || cac_core::people::child_name(&m.display));
             log(&format!("studio_ui: {kids} child models taken out of the model list"));
             add_people(&mut c);
+            let bodies: std::collections::HashMap<u64, Gender> =
+                c.iter().filter(|m| m.kind == cac_core::models::Kind::Ped).filter_map(|m| Some((m.key, body_of_name(&m.model, &m.display)?))).collect();
+            log(&format!("studio_ui: {} characters with a known body", bodies.len()));
+            let _ = MODEL_BODIES.set(bodies);
             c
         }
         Err(e) => {
@@ -124,6 +128,9 @@ fn load_model_catalog() -> ModelCatalog {
 
 /// The Any person list as read (cac_core::people): the body gender of a person target (its sex column).
 static PEOPLE: OnceLock<cac_core::people::PeopleList> = OnceLock::new();
+
+/// The body of every character the Models tab offers whose name or label tells it: the people list knows only some.
+static MODEL_BODIES: OnceLock<std::collections::HashMap<u64, Gender>> = OnceLock::new();
 
 #[derive(Clone, Copy)]
 enum EditedTarget {
@@ -172,10 +179,19 @@ fn body_of_target(model: u64, name: &str, listed_female: Option<bool>) -> Option
     if let Some(f) = listed_female {
         return Some(if f { Gender::Female } else { Gender::Male });
     }
+    body_of_name(name, "")
+}
+
+/// The body a model name tells (`a_f_y_...`, `cmp_recrd_f_00`), else its label's "(F)" / "(M)".
+fn body_of_name(name: &str, label: &str) -> Option<Gender> {
     let low = name.to_ascii_lowercase();
     if low.contains("_f_") || low.starts_with("a_f_") || low.starts_with("s_f_") || low.starts_with("g_f_") || low.starts_with("u_f_") || low.contains("_female") {
         Some(Gender::Female)
     } else if low.contains("_m_") || low.starts_with("a_m_") || low.starts_with("s_m_") || low.starts_with("g_m_") || low.starts_with("u_m_") || low.contains("_male") {
+        Some(Gender::Male)
+    } else if label.contains("(F)") {
+        Some(Gender::Female)
+    } else if label.contains("(M)") {
         Some(Gender::Male)
     } else {
         None
@@ -1400,9 +1416,26 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
             if let Ok(mut t) = PSWAP_TRIAL.lock() {
                 *t = None;
             }
-            if let Some(crate::target::Kind::Stand(k)) = crate::target::status().kind {
+            let stood = match crate::target::status().kind {
+                Some(crate::target::Kind::Stand(k)) => Some(k),
+                _ => None,
+            };
+            // someone the lead can wear goes on the lead, unless their outfit was changed here: that is only on the
+            // person tried on
+            let on_lead = stood.is_some_and(|k| {
+                !presenter.app().wear_changes_outfit() && lead_can_wear(k, edited_lead()) && put_person_on_lead(presenter.app_mut(), k, crate::model_swap::playing_other())
+            });
+            if on_lead {
+                end_model_preview();
+            } else if let Some(k) = stood {
                 // a character tried on: Wear makes the player this person, as dressed now; one of the other body is also
                 // kept for the next save-load, when Protagonist Swap builds the lead as them on their own body
+                log(&format!(
+                    "model: {k:#x} becomes the player by a model change (their body {:?}, lead {:?}, outfit changed {}): the lead's weapons and items come along, clothes do not",
+                    body_of_key(k),
+                    edited_lead(),
+                    presenter.app().wear_changes_outfit()
+                ));
                 crate::target::ask_play();
                 let lead = crate::model_swap::original_lead().or_else(crate::add_items::player_body);
                 if let (Some(l @ (Gender::Female | Gender::Male)), Some(them)) = (lead, body_of_key(k)) {
@@ -1598,7 +1631,8 @@ fn target_ops(app: &mut App) {
     if let (Some(Kind::Me | Kind::Partner), Some(m)) = (st.kind, st.lead_male) {
         app.set_edited_lead(gender(m));
     }
-    let edited_male = st.lead_male.unwrap_or(st.played_male.unwrap_or(true));
+    // a lead who plays as another person has neither model
+    let edited_male = st.lead_male.or(st.played_male).or_else(|| crate::model_swap::original_lead().map(|g| g == Gender::Male)).unwrap_or(true);
     let current = st.kind.map(|k| match k {
         Kind::Me => Current::Lead { male: edited_male, partner: false },
         Kind::Partner => Current::Lead { male: edited_male, partner: true },
@@ -1783,7 +1817,7 @@ pub(crate) fn person_name(key: u64) -> Option<String> {
     PEOPLE.get().and_then(|l| l.get(key)).map(|p| p.label.clone())
 }
 
-/// A person's body: the people list, then Protagonist Swap's roster.
+/// A person's body: the people list, Protagonist Swap's roster, then the model's own name.
 pub(crate) fn body_of_key(key: u64) -> Option<Gender> {
     if let Some(f) = PEOPLE.get().and_then(|l| l.get(key)).and_then(|p| p.female) {
         return Some(if f { Gender::Female } else { Gender::Male });
@@ -1791,7 +1825,46 @@ pub(crate) fn body_of_key(key: u64) -> Option<Gender> {
     match crate::pswap::roster::ALL.iter().find(|c| c.2 == key).map(|c| c.3) {
         Some(b'f') => Some(Gender::Female),
         Some(b'm') => Some(Gender::Male),
-        _ => None,
+        _ => MODEL_BODIES.get().and_then(|b| b.get(&key)).copied(),
+    }
+}
+
+/// The lead can wear the person of `key` the Protagonist Swap way: same body, and a look of their own. The lead stays
+/// the lead, so their weapons, their items and the player's clothes keep working; a model change has none of them.
+fn lead_can_wear(key: u64, lead_body: Option<Gender>) -> bool {
+    crate::PROTAG_SWAP_LOADED.load(std::sync::atomic::Ordering::Relaxed)
+        && matches!(lead_body, Some(Gender::Female | Gender::Male))
+        && body_of_key(key) == lead_body
+        && crate::guard::guarded(|| crate::pswap::wears::looks_of(key)).ok().flatten().is_some_and(|l| l.2 > 0)
+}
+
+/// Puts the person of `key` on the edited lead (`lead_can_wear`). `goes_back`: the person played now comes off for it.
+fn put_person_on_lead(app: &mut App, key: u64, goes_back: bool) -> bool {
+    use cac_ui::app::Tone;
+    let hex = format!("{key:#018x}");
+    let id = crate::STORY_CAST.get().and_then(|c| c.id_of(key).map(str::to_string)).unwrap_or_else(|| hex.clone());
+    let name = PEOPLE.get().and_then(|l| l.get(key)).map(|p| p.label.clone()).or_else(|| app.model_browser().entry(key).map(|e| e.name.clone())).unwrap_or(hex);
+    match crate::protag_swap_dress(Some(&id)) {
+        Ok(l) => {
+            crate::appearance::story_picked(l == "lucia", key, &name);
+            log(&format!("model: {key:#x} ({name}): {l} wears their look (Protagonist Swap, person)"));
+            if goes_back {
+                crate::model_swap::ask(crate::model_swap::Ask::SwitchBack);
+            }
+            keep_lead_target();
+            // nothing for the swap to dress: said at once instead of a wait for a dress that never comes
+            if crate::pswap::wears::dress_pending() {
+                app.show_notice(&format!("Loading {name}..."), Tone::Good);
+            } else {
+                app.show_notice("Nothing changed: already wearing this.", Tone::Good);
+            }
+            true
+        }
+        Err(e) => {
+            log(&format!("model: {key:#x} ({name}): not dressed: {e}"));
+            app.show_notice(&format!("Could not wear this character: {e}"), Tone::Bad);
+            false
+        }
     }
 }
 
@@ -1937,7 +2010,6 @@ fn model_ops(app: &mut App) {
         let cast_id = |key: u64| crate::STORY_CAST.get().and_then(|c| c.id_of(key).map(str::to_string));
         if let BrowserAction::Apply { key, .. } = a {
             let pswap = crate::PROTAG_SWAP_LOADED.load(Relaxed);
-            let playing_other = crate::model_swap::playing_other();
             // While playing another model/NPC, `PLAYER_BODY` reflects the NPC's gender; consult `original_lead` first (P1-1).
             let lead_body = edited_lead();
             // Match Body (Kerosene wearlook.cpp, MIT): a woman's look goes on Lucia, a man's on Jason
@@ -1951,34 +2023,14 @@ fn model_ops(app: &mut App) {
                 });
                 lead_body.map(|g| crate::kero_npc_logic::lead_for(g, female, cac_core::menu_settings::snapshot().0.on(cac_core::menu_settings::MATCH_BODY)))
             };
+            // a look for the other lead leaves the person the player plays as alone
+            let playing_other = crate::target_logic::goes_back_for(lead_body, crate::model_swap::original_lead(), crate::model_swap::playing_other());
             // a person of the lead's own body with looks of its own is put on the lead the Protagonist Swap way (owner
             // 12-16: no spawn, the rig stays, cutscenes keep the look); anyone else is tried on in the player's place
             let same_body = lead_body.is_some() && body_of_key(key) == lead_body;
-            let looks = || crate::guard::guarded(|| crate::pswap::wears::looks_of(key)).ok().flatten().map_or(0, |l| l.2);
-            if pswap && same_body && cast_id(key).is_none() && lead_body != Some(Gender::Any) && looks() > 0 {
+            if cast_id(key).is_none() && lead_can_wear(key, lead_body) {
                 pswap_trial_begin();
-                let hex = format!("{key:#018x}");
-                let name = PEOPLE.get().and_then(|l| l.get(key)).map_or(hex.clone(), |p| p.label.clone());
-                match crate::protag_swap_dress(Some(&hex)) {
-                    Ok(l) => {
-                        crate::appearance::story_picked(l == "lucia", key, &name);
-                        log(&format!("model: {key:#x} ({name}): {l} wears their look (Protagonist Swap, person)"));
-                        if playing_other {
-                            crate::model_swap::ask(crate::model_swap::Ask::SwitchBack);
-                        }
-                        keep_lead_target();
-                        // nothing for the swap to dress: said at once instead of a wait for a dress that never comes
-                        if crate::pswap::wears::dress_pending() {
-                            app.show_notice(&format!("Loading {name}..."), Tone::Good);
-                        } else {
-                            app.show_notice("Nothing changed: already wearing this.", Tone::Good);
-                        }
-                    }
-                    Err(e) => {
-                        log(&format!("model: {key:#x} ({name}): not dressed: {e}"));
-                        app.show_notice(&format!("Could not wear this character: {e}"), Tone::Bad);
-                    }
-                }
+                put_person_on_lead(app, key, playing_other);
                 app.set_action_result(PendingOp::Apply);
                 continue;
             }
@@ -2083,6 +2135,13 @@ fn model_ops(app: &mut App) {
                     *p = Some(key);
                 }
             }
+            BrowserAction::SwitchBack
+                if on && crate::model_swap::playing_other() && !crate::target_logic::goes_back_for(edited_lead(), crate::model_swap::original_lead(), true) =>
+            {
+                log("model: switch back asked for the other lead: only their look");
+                app.show_notice("Back to their own look...", Tone::Good);
+                app.set_action_result(PendingOp::SwitchBack);
+            }
             BrowserAction::SwitchBack if on => {
                 log("model: switch back asked");
                 crate::model_swap::ask(crate::model_swap::Ask::SwitchBack);
@@ -2140,6 +2199,15 @@ mod tests {
             apply_route(cac_core::LUCIA_KEY, Some(Gender::Female), None, false, true),
             ApplyRoute::RestoreOwnLead
         );
+    }
+
+    #[test]
+    fn a_character_the_people_list_misses_has_the_body_its_name_tells() {
+        assert_eq!(body_of_name("a_f_y_aa_sugarbaby_casual_mixed_mid_00", ""), Some(Gender::Female));
+        assert_eq!(body_of_name("m_clb_meet_f_00", "Mission: Clb Meet (F)"), Some(Gender::Female), "a mission's m_ is no man");
+        assert_eq!(body_of_name("s_m_x_aa_shopkeeperclothingstorefashion_00", ""), Some(Gender::Male));
+        assert_eq!(body_of_name("", "Service Worker (M) #0087"), Some(Gender::Male));
+        assert_eq!(body_of_name("cs_janet", "Janet"), None);
     }
 
     #[test]
