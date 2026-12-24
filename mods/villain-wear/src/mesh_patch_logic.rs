@@ -420,6 +420,27 @@ pub fn walk_budget_us(first_pass_after_change: bool, normal_us: u128) -> u128 {
     if first_pass_after_change { normal_us.max(FIRST_PASS_BUDGET_US) } else { normal_us }
 }
 
+/// Whether a ped's models have to be searched for fur blocks. The search costs 50-265 ms on the script thread and ran
+/// after every re-dress, a plain shirt included, though every shipped row belongs to a fur item.
+/// `items` the ped's worn items, `fur` the sorted fur list, `base_of` maps our own copies back to their catalog item.
+/// Anything not known for certain (unreadable or empty list, a copy of ours with no known item) is searched, as before.
+pub fn ped_needs_walk(
+    items: Option<&[u32]>,
+    fur: Option<&[u32]>,
+    base_of: impl Fn(u32) -> u32,
+    is_ours: impl Fn(u32) -> bool,
+    has_fur_copy: impl Fn(u32) -> bool,
+) -> bool {
+    let (Some(items), Some(fur)) = (items, fur) else { return true };
+    if fur.is_empty() || items.iter().all(|&i| i == 0) {
+        return true;
+    }
+    items.iter().filter(|&&i| i != 0).any(|&i| {
+        let b = base_of(i);
+        is_ours(b) || fur.binary_search(&b).is_ok() || has_fur_copy(b)
+    })
+}
+
 /// Whether a block we patched is put back to its original bytes now (plan F1: only on a complete walk).
 /// `listed` the block is still under a worn model, `holds` it still holds our bytes, `cutscene` a cutscene plays,
 /// `partial_walk` the walk stopped at its time budget so `listed` is incomplete.
@@ -1602,6 +1623,29 @@ mod tests {
         assert!(!hold_missing(false, true, 1_000, 1_000 + MISSING_GRACE_MS), "still gone after the grace: restored");
         assert!(!hold_missing(false, false, 1_000, 1_000), "our bytes are gone: nothing to hold");
         assert!(!hold_missing(true, true, 1_000, 1_000), "listed: restore_now decides");
+    }
+
+    #[test]
+    fn only_a_ped_in_fur_or_an_unknown_item_is_searched() {
+        const COPY: u32 = 0xFFFB_4001;
+        const ORPHAN: u32 = 0xFFFB_4002;
+        let fur = [0x23a0_040f, 0x4084_05aa, 0xc698_79c5];
+        let need = |items: Option<&[u32]>, fur: Option<&[u32]>| {
+            ped_needs_walk(items, fur, |i| if i == COPY { 0x4084_05aa } else { i }, |i| i >= 0xFFFB_0000, |i| i == 0x1234)
+        };
+        // the bug: plain clothes were searched on every change
+        assert!(!need(Some(&[0x7b0e_2420, 0x88be_361a, 0]), Some(&fur)));
+        // fur still is: listed, our copy of a listed item, a fur mesh the list does not name
+        assert!(need(Some(&[0x7b0e_2420, 0xc698_79c5]), Some(&fur)));
+        assert!(need(Some(&[0x7b0e_2420, COPY]), Some(&fur)));
+        assert!(need(Some(&[0x7b0e_2420, 0x1234]), Some(&fur)));
+        // unknown: searched as before
+        assert!(need(Some(&[0x7b0e_2420, ORPHAN]), Some(&fur)));
+        assert!(need(None, Some(&fur)));
+        assert!(need(Some(&[]), Some(&fur)));
+        assert!(need(Some(&[0, 0]), Some(&fur)));
+        assert!(need(Some(&[0x7b0e_2420]), None));
+        assert!(need(Some(&[0x7b0e_2420]), Some(&[])));
     }
 
     #[test]

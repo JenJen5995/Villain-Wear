@@ -651,6 +651,32 @@ fn worn_hair_pieces(ped: usize) -> Option<(Vec<(u32, Vec<u32>)>, Vec<u8>)> {
     Some((out, sig_bytes))
 }
 
+/// Pieces an appearance lists at most (the bound `worn_hair_pieces` uses).
+const MAX_PIECES: usize = 224;
+
+/// Whether `ped` may wear a piece with a fur row (`ml::ped_needs_walk`); true when its pieces cannot be read.
+fn ped_may_wear_fur(ped: usize) -> bool {
+    use crate::add_items_logic as ail;
+    let mut items = [0u32; MAX_PIECES];
+    let read = (|| {
+        let handler = rd(ped + 0x28).filter(|v| *v >= 0x10000 && v & 7 == 0)?;
+        let app = rd(handler + 0x150).filter(|v| *v >= 0x10000 && v & 7 == 0)?;
+        let n = mem::u32(app + 0x1C).filter(|n| (1..=MAX_PIECES as u32).contains(n))? as usize;
+        let pieces = rd(app + 0x20).filter(|v| *v >= 0x10000 && v & 7 == 0)?;
+        for (i, item) in items.iter_mut().enumerate().take(n) {
+            *item = mem::u32(pieces + i * 0x110 + 0x10)?;
+        }
+        Some(n)
+    })();
+    ml::ped_needs_walk(
+        read.map(|n| &items[..n]),
+        crate::probe_logic::FUR_ITEMS.get().map(Vec::as_slice),
+        ail::base_card_of,
+        ail::is_ours,
+        ail::has_female_fur_copy,
+    )
+}
+
 struct StrandCand {
     cand: Cand,
     item: u32,
@@ -985,6 +1011,17 @@ pub fn tick() {
             }
         }
     }
+    // Only fur pieces have rows (unless the optional hair pack is there): a ped in plain clothes is not searched. The
+    // answer is part of the signature, so a fur piece listed after its models still gets a full first pass.
+    let hair_pack = d.row_dir.contains(&0);
+    let mut plain: Vec<usize> = Vec::new();
+    for &(p, _) in &peds {
+        if hair_pack || ped_may_wear_fur(p) {
+            sig ^= 0x9e37_79b9_7f4a_7c15u64.rotate_left(((p >> 4) & 63) as u32);
+        } else {
+            plain.push(p);
+        }
+    }
     phases.mark("worn_lists");
     let chest = crate::body_shape::chest_morph();
     let chest_sig = chest.sig();
@@ -992,6 +1029,21 @@ pub fn tick() {
     // Keep `chest_sig` decoupled from `sig` so body-slider drags NEVER wipe `st.walked` or trigger a
     // full `walk_models` rescan; they only re-morph live fursuit blocks in place.
     const HOLDS_CHECK_MS: u64 = 1000;
+    if plain.len() == peds.len() && st.ours.is_empty() {
+        // nobody wears fur and nothing of ours is left to put back
+        if sig != st.sig {
+            st.sig = sig;
+            st.walked.clear();
+            st.no_match_blocks.clear();
+            st.refused_blocks.clear();
+            say_pass(st, format!("peds={} worn={} no fur worn: not searched", peds.len(), worn.len()));
+        }
+        st.retry = 0;
+        st.shared_left = 0;
+        st.last_chest_sig = chest_sig;
+        settle_items(st, true);
+        return;
+    }
     let checked_holds = sig != st.sig || st.retry > 0 || now >= st.holds_next;
     if checked_holds {
         for o in st.ours.iter_mut() {
@@ -1107,7 +1159,10 @@ pub fn tick() {
     let mut found: Vec<(Cand, usize)> = Vec::new(); // block, model pointer
     let mut found_at: HashSet<usize> = HashSet::new();
     let mut budget_hit = false;
-    'walk_models: for (_, models, _) in &worn {
+    'walk_models: for (p, models, _) in &worn {
+        if plain.contains(p) {
+            continue;
+        }
         for &m in models {
             if let Some(idx) = st.walked.iter().position(|(cm, _)| *cm == m) {
                 for c in &st.walked[idx].1 {
@@ -1157,7 +1212,10 @@ pub fn tick() {
     let mut strand_found_at: HashSet<usize> = HashSet::new();
     let mut strand_users: HashMap<usize, Vec<User>> = HashMap::new();
     if cfg.strands {
-        for (_, hp, r) in &hair_worn {
+        for (p, hp, r) in &hair_worn {
+            if plain.contains(p) {
+                continue;
+            }
             let u = r.map_or(User::OursUnknown, User::Ours);
             for sc in strand_blocks_for(base, hp, &vmas, d) {
                 strand_users.entry(sc.cand.at).or_default().push(u);
@@ -1533,15 +1591,7 @@ pub fn tick() {
     }
     // plan F7: one line per fur item once no pass is owed any more (done, or gave up)
     let quiet = !budget_hit && st.retry == 0 && st.shared_left == 0;
-    for line in st.items.settle(quiet) {
-        // a mask whose mesh just loaded may be a new copy: its colours go to that one too
-        if let Some(item) = line.strip_prefix("mesh_patch_done item=").and_then(|r| r.split(' ').next()) {
-            if let Ok(item) = u32::from_str_radix(item, 16) {
-                crate::mat_override::item_reloaded(item);
-            }
-        }
-        crate::log(&line);
-    }
+    settle_items(st, quiet);
     let rigs: Vec<String> = worn.iter().map(|(_, _, r)| r.map_or("unknown", |r| r.as_str()).to_string()).collect();
     say_pass(
         st,
@@ -1555,6 +1605,19 @@ pub fn tick() {
             st.ours.len()
         ),
     );
+}
+
+/// Logs the fur items that are done or gave up (`ml::ItemTracker::settle`).
+fn settle_items(st: &mut State, quiet: bool) {
+    for line in st.items.settle(quiet) {
+        // a mask whose mesh just loaded may be a new copy: its colours go to that one too
+        if let Some(item) = line.strip_prefix("mesh_patch_done item=").and_then(|r| r.split(' ').next()) {
+            if let Ok(item) = u32::from_str_radix(item, 16) {
+                crate::mat_override::item_reloaded(item);
+            }
+        }
+        crate::log(&line);
+    }
 }
 
 /// A worn block no patch row matches, in the main log (first 60 per session; the probe log is off for players). Rows
