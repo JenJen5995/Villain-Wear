@@ -522,6 +522,9 @@ impl App {
                     self.saved_host_baseline = self.host_pairs.clone();
                 }
                 self.dirty = true;
+                if self.saved_unwritten.contains(&self.body) {
+                    self.mark_saved_dirty(self.body); // its file was not written: once more
+                }
                 self.note(&format!("Already saved as {name}"), Tone::Neutral);
                 return;
             }

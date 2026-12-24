@@ -639,6 +639,8 @@ pub struct App {
     pub saved: Vec<(String, Appearance)>,
     /// Leads whose saved looks changed since the host last wrote them (an import can touch both).
     saved_dirty: Vec<Gender>,
+    /// Leads whose looks file could not be written.
+    saved_unwritten: Vec<Gender>,
     applied_look: Option<Appearance>,
     /// The look the loaded save gave the played character (the host reads it at each load): Full reset loads it.
     save_look: Option<Vec<Piece>>,

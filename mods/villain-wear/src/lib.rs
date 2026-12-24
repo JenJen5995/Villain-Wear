@@ -396,7 +396,7 @@ unsafe fn install(host: Host, data_dir: PathBuf) {
 
     cac_ui::app::set_version(env!("CARGO_PKG_VERSION"));
     GAME_BASE.store(game, Ordering::Release);
-    ensure_default_render_config(&data_dir);
+    data_files::seed_render_config(&data_dir, DEFAULT_RENDER_CONFIG);
     PREBOOT_OK.store(true, Ordering::Release);
     addon_host::init_registered_addons(&data_dir);
 
@@ -426,16 +426,6 @@ unsafe fn install(host: Host, data_dir: PathBuf) {
 }
 
 const DEFAULT_RENDER_CONFIG: &str = include_str!("../release-render.txt");
-
-fn ensure_default_render_config(data_dir: &std::path::Path) {
-    let path = data_dir.join("villain-wear-render.txt");
-    if !path.exists() {
-        match std::fs::write(&path, DEFAULT_RENDER_CONFIG) {
-            Ok(()) => log("created default villain-wear-render.txt from release defaults"),
-            Err(e) => log(&format!("could not create default villain-wear-render.txt: {e}")),
-        }
-    }
-}
 
 /// Whether the built-in Protagonist Swap (`pswap`) is enabled for this session.
 /// PengVIn has no external Protagonist Swap: `look_swap` and `protag_swap` both switch the built-in one.
@@ -575,7 +565,7 @@ mod builtin_swap_tests {
     }
 
     #[test]
-    fn ensure_default_render_config_seeds_once_and_preserves_existing() {
+    fn the_default_render_config_seeds_once_and_preserves_existing() {
         let dir = std::env::temp_dir().join(format!(
             "villain-wear-seed-test-{}",
             std::process::id()
@@ -584,7 +574,7 @@ mod builtin_swap_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("villain-wear-render.txt");
 
-        super::ensure_default_render_config(&dir);
+        super::data_files::seed_render_config(&dir, super::DEFAULT_RENDER_CONFIG);
         let seeded = std::fs::read_to_string(&file).unwrap();
         assert_eq!(seeded, super::DEFAULT_RENDER_CONFIG);
         assert_eq!(
@@ -593,8 +583,19 @@ mod builtin_swap_tests {
         );
 
         std::fs::write(&file, "mode = off\n").unwrap();
-        super::ensure_default_render_config(&dir);
+        super::data_files::seed_render_config(&dir, super::DEFAULT_RENDER_CONFIG);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "mode = off\n");
+
+        // a file an old version wrote gives way to today's defaults, but not once the player changed it
+        let old = include_str!("../data/release-render-0.2.1.txt");
+        assert_eq!(crate::wears_logic::parse_value(old, "face_sculpt").as_deref(), Some("off"));
+        std::fs::write(&file, old).unwrap();
+        super::data_files::seed_render_config(&dir, super::DEFAULT_RENDER_CONFIG);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), super::DEFAULT_RENDER_CONFIG);
+        let changed = format!("{old}studio_key = f6\n");
+        std::fs::write(&file, &changed).unwrap();
+        super::data_files::seed_render_config(&dir, super::DEFAULT_RENDER_CONFIG);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

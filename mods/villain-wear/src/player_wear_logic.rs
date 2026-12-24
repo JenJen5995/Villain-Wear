@@ -459,6 +459,8 @@ pub enum HairSeen {
 
 /// Dresses in a row that may put the picked hairstyle back before it is seen worn again.
 pub const HAIR_PUT_BACKS: u8 = 3;
+/// Looks in a row without the hairstyle that was asked for before it is asked for again.
+const HAIR_MISSED_LOOKS: u8 = 4;
 
 /// Watches the picked hairstyle on the live player. A title dress and a haircut both show another hairstyle; the clothes
 /// tell them apart (9070xt 12-23: a hat or another outfit was read as a haircut, and the picked hair forgotten).
@@ -473,6 +475,9 @@ pub struct HairWatch {
     hair: u32,
     clothes: Vec<u32>,
     put_back: u8,
+    /// The pick was asked for and not seen worn since, and for how many looks.
+    asked: bool,
+    missed: u8,
     /// The last look had the clothes of the one before it.
     still: bool,
     /// The worn hair's slot words and its variant when they were last read.
@@ -493,29 +498,58 @@ impl HairWatch {
         self.hair = pick;
         self.clothes.clear();
         self.put_back = 0;
+        (self.asked, self.missed) = (false, 0);
         (self.words, self.var) = (None, None);
     }
 
     /// The pick is about to go on at a load, over the title's `hair`.
     pub fn at_load(&mut self, model: u64, hair: Option<u32>, clothes: Vec<u32>) {
-        *self = HairWatch { model, own: hair.unwrap_or(0), hair: hair.unwrap_or(0), clothes, put_back: 1, ..Default::default() };
+        *self = HairWatch { model, own: hair.unwrap_or(0), hair: hair.unwrap_or(0), clothes, put_back: 1, asked: true, ..Default::default() };
     }
 
-    /// One look at the live player: the hairstyle worn (None: none, as under a full mask) and the clothes with headwear.
-    pub fn see(&mut self, pick: u32, hair: Option<u32>, mut clothes: Vec<u32>, is_headwear: &dyn Fn(u32) -> bool) -> HairSeen {
+    /// The pick is not on although it was asked for: again after a few looks, never for ever.
+    fn missed(&mut self, clothes: Vec<u32>) -> HairSeen {
+        self.missed += 1;
+        if self.missed < HAIR_MISSED_LOOKS {
+            return HairSeen::Same;
+        }
+        self.clothes = clothes;
+        self.missed = 0;
+        self.asked = self.put_back < HAIR_PUT_BACKS;
+        if !self.asked {
+            return HairSeen::Same;
+        }
+        self.put_back += 1;
+        HairSeen::TitleDressed
+    }
+
+    /// One look at the live player: the hairstyle worn (None: none), whether something on the head hides it (`covered`),
+    /// and the clothes with headwear.
+    pub fn see(&mut self, pick: u32, hair: Option<u32>, covered: bool, mut clothes: Vec<u32>, is_headwear: &dyn Fn(u32) -> bool) -> HairSeen {
         clothes.sort_unstable();
         let Some(hair) = hair.filter(|&h| h != 0) else {
-            self.clothes = clothes; // the mask that hides it
-            return HairSeen::Same;
+            if covered {
+                (self.clothes, self.missed) = (clothes, 0);
+                return HairSeen::Same;
+            }
+            // no hair and nothing over it: chosen at a barber with the same clothes on, else lost in a dress or a load.
+            // The clothes of the last look stay, so the lead's own hair coming next is not read as a haircut.
+            let lost = self.asked || (self.put_back < HAIR_PUT_BACKS && self.clothes != clothes);
+            return if lost { self.missed(clothes) } else { HairSeen::Same };
         };
         if hair == pick {
             self.still = self.clothes == clothes;
             (self.on, self.hair, self.clothes, self.put_back) = (true, hair, clothes, 0);
+            (self.asked, self.missed) = (false, 0);
             return HairSeen::Same;
         }
         // a barber may take a hat off: that alone is no title dress
         let dressed = !self.clothes.is_empty()
             && (clothes.iter().any(|i| !self.clothes.contains(i)) || self.clothes.iter().any(|&i| !clothes.contains(&i) && !is_headwear(i)));
+        if self.asked && !dressed {
+            self.hair = hair;
+            return self.missed(clothes);
+        }
         let new_hair = self.hair != hair;
         let was_on = std::mem::take(&mut self.on);
         self.hair = hair;
@@ -525,7 +559,9 @@ impl HairWatch {
         }
         // the lead's own hair as a hat comes off is the title's; with the same clothes on it was chosen
         if dressed || (hair == self.own && before != self.clothes) {
-            if self.put_back >= HAIR_PUT_BACKS {
+            self.missed = 0;
+            self.asked = self.put_back < HAIR_PUT_BACKS;
+            if !self.asked {
                 return HairSeen::Same;
             }
             self.put_back += 1;
@@ -548,6 +584,11 @@ impl HairWatch {
         let last = self.var.replace(var);
         (self.still && last.is_some_and(|l| l != var)).then_some(var)
     }
+}
+
+/// Whether a request or a running Wear is still for the character played now (0: that model was not read).
+pub fn same_character(asked_for: u64, played: u64) -> bool {
+    asked_for == 0 || played == 0 || asked_for == played
 }
 
 #[cfg(test)]
@@ -783,7 +824,7 @@ mod tests {
     fn watched(clothes: &[u32]) -> HairWatch {
         let mut w = HairWatch::default();
         w.picked(1, PICK, Some(OWN), None);
-        assert_eq!(w.see(PICK, Some(PICK), clothes.to_vec(), &hat), HairSeen::Same);
+        assert_eq!(w.see(PICK, Some(PICK), false, clothes.to_vec(), &hat), HairSeen::Same);
         w
     }
 
@@ -793,18 +834,18 @@ mod tests {
         for hair in [OWN, 21] {
             for now in [&[1, 2, HAT][..], &[3, 4]] {
                 let mut w = watched(&[1, 2]);
-                assert_eq!(w.see(PICK, Some(hair), now.to_vec(), &hat), HairSeen::TitleDressed, "{hair} {now:?}");
-                assert_eq!(w.see(PICK, Some(hair), now.to_vec(), &hat), HairSeen::Same, "asked for once");
-                assert_eq!(w.see(PICK, Some(PICK), now.to_vec(), &hat), HairSeen::Same);
+                assert_eq!(w.see(PICK, Some(hair), false, now.to_vec(), &hat), HairSeen::TitleDressed, "{hair} {now:?}");
+                assert_eq!(w.see(PICK, Some(hair), false, now.to_vec(), &hat), HairSeen::Same, "asked for once");
+                assert_eq!(w.see(PICK, Some(PICK), false, now.to_vec(), &hat), HairSeen::Same);
             }
         }
         // the hat comes off again and the lead's own hair is back
         let mut w = watched(&[1, 2, HAT]);
-        assert_eq!(w.see(PICK, Some(OWN), vec![1, 2], &hat), HairSeen::TitleDressed);
+        assert_eq!(w.see(PICK, Some(OWN), false, vec![1, 2], &hat), HairSeen::TitleDressed);
         // a full mask shows no hair at all: nothing to do until it is off
         let mut w = watched(&[1, 2]);
-        assert_eq!(w.see(PICK, None, vec![1, 2, HAT], &hat), HairSeen::Same);
-        assert_eq!(w.see(PICK, Some(OWN), vec![1, 2], &hat), HairSeen::TitleDressed);
+        assert_eq!(w.see(PICK, None, true, vec![1, 2, HAT], &hat), HairSeen::Same);
+        assert_eq!(w.see(PICK, Some(OWN), false, vec![1, 2], &hat), HairSeen::TitleDressed);
     }
 
     #[test]
@@ -821,46 +862,82 @@ mod tests {
     #[test]
     fn a_haircut_stays() {
         let mut w = watched(&[1, 2]);
-        assert_eq!(w.see(PICK, Some(CUT), vec![2, 1], &hat), HairSeen::Haircut);
+        assert_eq!(w.see(PICK, Some(CUT), false, vec![2, 1], &hat), HairSeen::Haircut);
         let mut w = watched(&[1, 2, HAT]);
-        assert_eq!(w.see(PICK, Some(CUT), vec![1, 2], &hat), HairSeen::Haircut, "the barber took the hat off");
+        assert_eq!(w.see(PICK, Some(CUT), false, vec![1, 2], &hat), HairSeen::Haircut, "the barber took the hat off");
         let mut w = watched(&[1, 2]);
-        assert_eq!(w.see(PICK, Some(OWN), vec![1, 2], &hat), HairSeen::Haircut, "their own hair, chosen again");
+        assert_eq!(w.see(PICK, Some(OWN), false, vec![1, 2], &hat), HairSeen::Haircut, "their own hair, chosen again");
     }
 
     #[test]
     fn a_restyle_at_the_mirror_is_kept_and_a_hats_variant_is_not() {
         let hat_var = cac_core::styles::HAT_HAIR_VAR;
         let mut w = watched(&[1, 2]);
-        w.see(PICK, Some(PICK), vec![1, 2], &hat);
+        w.see(PICK, Some(PICK), false, vec![1, 2], &hat);
         assert_eq!(w.restyled([1; 8], || Some(5)), None, "the first reading is the pick's own");
         assert_eq!(w.restyled([1; 8], || unreachable!()), None);
         assert_eq!(w.restyled([2; 8], || Some(6)), Some(6));
-        w.see(PICK, Some(PICK), vec![1, 2, HAT], &hat);
+        w.see(PICK, Some(PICK), false, vec![1, 2, HAT], &hat);
         assert_eq!(w.restyled([3; 8], || Some(hat_var)), None);
-        w.see(PICK, Some(PICK), vec![1, 2], &hat);
+        w.see(PICK, Some(PICK), false, vec![1, 2], &hat);
         assert_eq!(w.restyled([2; 8], || Some(6)), None, "the hat came off");
-        w.see(PICK, Some(PICK), vec![1, 3], &hat);
+        w.see(PICK, Some(PICK), false, vec![1, 3], &hat);
         assert_eq!(w.restyled([4; 8], || Some(7)), None, "a title dress is no choice");
     }
 
     #[test]
     fn hair_that_will_not_stay_on_is_not_put_back_for_ever() {
         let mut w = watched(&[1, 2]);
-        let n = (0..20).filter(|i| w.see(PICK, Some(OWN), vec![1, 2, if i % 2 == 0 { HAT } else { CAP }], &hat) == HairSeen::TitleDressed).count();
+        let n = (0..20).filter(|i| w.see(PICK, Some(OWN), false, vec![1, 2, if i % 2 == 0 { HAT } else { CAP }], &hat) == HairSeen::TitleDressed).count();
         assert_eq!(n, usize::from(HAIR_PUT_BACKS));
-        assert_eq!(w.see(PICK, Some(PICK), vec![1, 2], &hat), HairSeen::Same);
-        assert_eq!(w.see(PICK, Some(OWN), vec![1, 2, HAT], &hat), HairSeen::TitleDressed, "seen worn again: it counts anew");
+        assert_eq!(w.see(PICK, Some(PICK), false, vec![1, 2], &hat), HairSeen::Same);
+        assert_eq!(w.see(PICK, Some(OWN), false, vec![1, 2, HAT], &hat), HairSeen::TitleDressed, "seen worn again: it counts anew");
     }
 
     #[test]
     fn the_leads_own_hair_is_known_from_a_load_and_kept_over_a_second_pick() {
         let mut w = HairWatch::default();
         w.at_load(1, Some(OWN), vec![1, 2]);
-        assert_eq!(w.see(PICK, Some(OWN), vec![1, 2], &hat), HairSeen::Same, "the load's own dress is on its way");
-        assert_eq!(w.see(PICK, Some(PICK), vec![1, 2], &hat), HairSeen::Same);
+        assert_eq!(w.see(PICK, Some(OWN), false, vec![1, 2], &hat), HairSeen::Same, "the load's own dress is on its way");
+        assert_eq!(w.see(PICK, Some(PICK), false, vec![1, 2], &hat), HairSeen::Same);
         w.picked(1, 98, Some(PICK), Some(PICK));
         assert_eq!(w.own, OWN);
-        assert_eq!(w.see(98, Some(OWN), vec![1, 2], &hat), HairSeen::TitleDressed);
+        assert_eq!(w.see(98, Some(OWN), false, vec![1, 2], &hat), HairSeen::TitleDressed);
+    }
+
+    #[test]
+    fn hair_missing_after_a_load_is_asked_for_again() {
+        // the first request did not go through: no hair at all, or the lead's own
+        for hair in [None, Some(OWN)] {
+            let mut w = HairWatch::default();
+            w.at_load(1, hair, vec![1, 2]);
+            let n = (0..40).filter(|_| w.see(PICK, hair, false, vec![1, 2], &hat) == HairSeen::TitleDressed).count();
+            assert_eq!(n + 1, usize::from(HAIR_PUT_BACKS), "{hair:?}: with the load's own, and then no more");
+        }
+        // worn at the load, then lost to a late dress
+        let mut w = HairWatch::default();
+        w.picked(1, PICK, None, None);
+        assert!((0..8).any(|_| w.see(PICK, None, false, vec![1, 2], &hat) == HairSeen::TitleDressed));
+    }
+
+    #[test]
+    fn no_hair_is_left_alone_under_a_mask_and_after_a_shave() {
+        let mut w = watched(&[1, 2]);
+        assert!((0..20).all(|_| w.see(PICK, None, true, vec![1, 2, HAT], &hat) == HairSeen::Same), "the mask hides it");
+        let mut w = watched(&[1, 2]);
+        assert!((0..20).all(|_| w.see(PICK, None, false, vec![1, 2], &hat) == HairSeen::Same), "shaved at the barber");
+        // a mask comes off: a moment with no hair, then the lead's own
+        let mut w = watched(&[1, 2]);
+        w.see(PICK, None, true, vec![1, 2, HAT], &hat);
+        assert_eq!(w.see(PICK, None, false, vec![1, 2], &hat), HairSeen::Same);
+        assert_eq!(w.see(PICK, Some(OWN), false, vec![1, 2], &hat), HairSeen::TitleDressed, "no haircut");
+    }
+
+    #[test]
+    fn a_wear_is_only_for_the_character_it_was_asked_for() {
+        let (lucia, jason) = (cac_core::LUCIA_KEY, cac_core::JASON_KEY);
+        assert!(same_character(lucia, lucia));
+        assert!(!same_character(lucia, jason), "switched before or during the dress");
+        assert!(same_character(0, jason) && same_character(lucia, 0), "a model not read stops nothing");
     }
 }

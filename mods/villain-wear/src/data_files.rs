@@ -15,6 +15,12 @@ use crate::{assets_dir, beside, beside_read};
 pub(crate) static CATALOG: OnceLock<std::sync::Arc<Catalog>> = OnceLock::new();
 /// Protagonist Swap was loaded beside us this session.
 pub(crate) static PROTAG_SWAP_LOADED: AtomicBool = AtomicBool::new(false);
+/// A separate mod swaps the leads. We cannot see who it put on, so no look is kept for a lead or put back by itself.
+pub(crate) static EXTERNAL_SWAP: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn external_swap() -> bool {
+    EXTERNAL_SWAP.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// The story cast (`cac_core::story_cast`), read once at start.
 pub(crate) static STORY_CAST: OnceLock<cac_core::story_cast::StoryCast> = OnceLock::new();
 /// Measured model heights (core `height`, owner 12-11): `villain-wear-heights.tsv`, read at start, added to by the UI
@@ -195,6 +201,35 @@ pub(crate) fn write_beside_atomic(name: &str, text: &str) -> bool {
     let Some(path) = beside(name) else { return false };
     let tmp = path.with_file_name(format!("{name}.new"));
     std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_ok()
+}
+
+const RENDER_FILE: &str = "villain-wear-render.txt";
+
+/// `mesh_patch_logic::fnv64` of every default settings file that shipped with `face_sculpt = off` (0.2.2-beta.4 and
+/// older). The file in the data folder wins over newer defaults, so its owner kept a locked Face page.
+const OLD_RENDER_DEFAULTS: [u64; 7] = [
+    0x4d02_90fe_5932_9222,
+    0x66de_8c21_1db0_e755,
+    0x75f5_cc6a_4c26_513c,
+    0xae54_11ec_1f01_a942,
+    0xafca_ce00_a788_28b1,
+    0xef21_25ce_7a73_4d6f,
+    0xf296_ce69_f3b5_e1d9,
+];
+
+/// Writes today's settings where there are none, or where the file is an old version's default that nobody changed.
+pub(crate) fn seed_render_config(dir: &Path, text: &str) {
+    let path = dir.join(RENDER_FILE);
+    let old = std::fs::read(&path).is_ok_and(|b| OLD_RENDER_DEFAULTS.contains(&crate::mesh_patch_logic::fnv64(&b)));
+    if path.exists() && !old {
+        return;
+    }
+    // beside it first, so a failure leaves the old file whole
+    let tmp = path.with_extension("txt.new");
+    match std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
+        Ok(()) => crate::log(&format!("{} {RENDER_FILE} from release defaults", if old { "replaced an unchanged old" } else { "created default" })),
+        Err(e) => crate::log(&format!("could not write {RENDER_FILE}: {e}")),
+    }
 }
 
 pub(crate) fn append_beside(name: &str, lines: &[String]) {

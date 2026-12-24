@@ -1345,7 +1345,8 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
             presenter.app_mut().set_mat_overrides(mat);
         }
         while let Some((lead, looks)) = presenter.app_mut().take_saved_dirty() {
-            crate::saved_looks::save_lead(lead, &looks);
+            let written = crate::saved_looks::save_lead(lead, &looks);
+            presenter.app_mut().saved_written(lead, written);
             crate::characters::mirror_saved(lead, &looks, &impex_cat);
         }
         if let Some(look) = presenter.app_mut().take_spawn() {

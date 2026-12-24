@@ -192,7 +192,8 @@ fn scan_pools(st: &mut NativeState) {
         return;
     }
     st.pools_scanned = true;
-    for root in game_roots() {
+    let roots = game_roots();
+    for root in &roots {
         let mut dirs = vec![root.join("data").join("ttdb").join("peds")];
         if let Ok(rd) = fs::read_dir(root.join("pack")) {
             for ent in rd.flatten().take(512) {
@@ -223,6 +224,9 @@ fn scan_pools(st: &mut NativeState) {
         }
     }
     crate::log(&format!("iris_native: found {} ped texture pool files", st.pools.len()));
+    if st.pools.is_empty() {
+        crate::log(&format!("iris_native: eye colours stay off, looked in {roots:?}"));
+    }
 }
 
 

@@ -58,27 +58,37 @@ pub(crate) fn log(line: &str) {
 }
 
 /// Installs Protagonist Swap hooks synchronously before title threads start, then starts
-/// the settings-reload loop thread.
-pub fn start(data_dir: PathBuf, game: usize) {
-    if STOP.load(Acquire) || DATA_DIR.set(data_dir).is_err() {
-        return;
+/// the settings-reload loop thread. True when another mod already holds the swap's places in the title: ours then
+/// stays off, and its settings are never read, so nobody counts as swapped by us.
+pub fn start(data_dir: PathBuf, game: usize) -> bool {
+    if STOP.load(Acquire) || DATA_DIR.get().is_some() {
+        return false;
     }
+    let load = || {
+        let _ = DATA_DIR.set(data_dir);
+        if let Some(line) = settings::reload() {
+            log(&line);
+        }
+    };
     log(&format!("Protagonist Swap 2.2 (built into Villain Wear) started; game at 0x{game:X}"));
-    if let Some(line) = settings::reload() {
-        log(&line);
+    // On Windows the hooks run at once, so the settings come first. PengVIn only notes them down until the title starts.
+    let mut load = Some(load);
+    if cfg!(windows) {
+        load.take().into_iter().for_each(|l| l());
     }
     if wears::code_ready(game) {
         match wears::install(game) {
             Ok(()) => INSTALLED.store(true, Release),
             Err(e) => {
                 log(&format!("the hooks were NOT placed, the swap stays off: {e}"));
-                return;
+                return cfg!(not(windows));
             }
         }
     } else {
         log("the game's code did not look as this build has it: the swap stays off");
-        return;
+        return false;
     }
+    load.take().into_iter().for_each(|l| l());
     menu::show();
     if let Ok(handle) = std::thread::Builder::new()
         .name("pswap-reload".to_owned())
@@ -110,6 +120,7 @@ pub fn start(data_dir: PathBuf, game: usize) {
             }
         }
     }
+    false
 }
 
 /// Stops the reload thread, restores Protagonist Swap's hooks, and joins the reload thread if it exits promptly.

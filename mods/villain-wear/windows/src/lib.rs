@@ -635,10 +635,7 @@ unsafe fn start() -> u32 {
     GAME_BASE.store(game, std::sync::atomic::Ordering::Release);
 
     if let Some(data_dir) = SELF_PATH.get().and_then(|p| p.parent()) {
-        let render_cfg = data_dir.join("villain-wear-render.txt");
-        if !render_cfg.exists() {
-            let _ = std::fs::write(&render_cfg, include_str!("../release-render.txt"));
-        }
+        data_files::seed_render_config(data_dir, include_str!("../release-render.txt"));
         addon_host::init_registered_addons(data_dir);
     }
     // the overlay level first: the prefetch of the model list and fur palettes runs only in canvas mode

@@ -186,9 +186,11 @@ impl App {
         })
     }
 
-    /// The state pill beside the look name: Draft, Changed, Saved or Worn.
+    /// The state pill beside the look name: Draft, Changed, Saved, Worn or Not saved.
     pub fn look_chip(&self) -> (&'static str, Tone) {
-        if self.worn_mark {
+        if self.saved_unwritten.contains(&self.body) {
+            ("Not saved", Tone::Bad)
+        } else if self.worn_mark {
             ("Worn", Tone::Good)
         } else if self.baseline.is_none() && !self.changed() {
             ("Draft", Tone::Neutral)
@@ -292,6 +294,15 @@ impl App {
             {
                 st.look_name = next_look_name(&st.saved);
             }
+        }
+    }
+
+    /// Host: whether the looks of `lead` reached the disk. The next change writes them all again.
+    pub fn saved_written(&mut self, lead: Gender, ok: bool) {
+        self.saved_unwritten.retain(|g| *g != lead);
+        if !ok {
+            self.saved_unwritten.push(lead);
+            self.note("Couldn't save your looks. Check your disk space, then save again.", Tone::Bad);
         }
     }
 

@@ -162,6 +162,12 @@ fn hosted_save_captures_host_pairs_extended_fields_and_marks_dirty() {
     assert_eq!(lead, Gender::Female);
     assert_eq!(dirty_looks.len(), 1);
     assert!(app.take_saved_dirty().is_none(), "take_saved_dirty drains once");
+
+    // a look counts as saved only once its file is written
+    app.saved_written(Gender::Female, false);
+    assert_eq!(app.look_chip().0, "Not saved");
+    app.saved_written(Gender::Female, true);
+    assert_eq!(app.look_chip().0, "Changed");
 }
 
 #[test]

@@ -479,7 +479,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "villain-wear"
-version = "0.2.3-beta.7"
+version = "0.2.3-rc.1"
 dependencies = [
  "blake3-reference",
  "cac-body-pure",

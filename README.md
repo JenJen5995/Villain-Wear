@@ -126,17 +126,12 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 PengVIn already offers Villain Wear in its Launcher's **Mods** tab. The drop-in update gets you the newest version before PengVIn ships it. It needs an x86-64-v2 CPU and glibc 2.35 or newer (Ubuntu 22.04, Fedora 36, Arch and newer).
 
 1. Close the title.
-2. Extract and run the installer:
-   ```sh
-   tar xzf Villain-Wear-v<version>-PengVIn.tar.gz
-   cd Villain-Wear-v<version>-PengVIn
-   ./install.sh
-   ```
-   It installs into the mods folder set in `~/.config/PengVIn/config.toml` (`[title] mods = ...`), or `~/.local/share/PengVIn/mods`. To pick another folder: `./install.sh /path/to/mods`. Your saved looks and settings are kept.
+2. Open your mods folder: the one set in `~/.config/PengVIn/config.toml` (`[title] mods = ...`), or `~/.local/share/PengVIn/mods`. Delete its `villain-wear` folder if there is one. Your saved looks and settings are stored elsewhere and are kept.
+   Then extract the archive there. If the archive has an `install.sh` (v0.2.3-beta.7 and older), run that instead: it does this step for you.
 3. In the PengVIn Launcher's **Mods** tab, switch Villain Wear on if it isn't on yet.
 4. Start the title and press **`F5`**, or hold **`RB`** and then press **`D-pad Left`**, to open or close Villain Wear.
 
-PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn builds itself, delete `<mods>/villain-wear` and switch it on again in the **Mods** tab. `INSTALL.txt` in the archive has manual install steps.
+PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn builds itself, delete `<mods>/villain-wear` and switch it on again in the **Mods** tab.
 
 ## Controls
 - **Open or close:** `F3` on Windows, `F5` on Linux (`F3` is PengVIn's performance overlay there; rebind it in **Pause > Settings > PengVIn > Mods**), or hold **`RB`** first and then press **`D-pad Left`**. The order matters, so the vehicle radio (`D-pad Left` + `RB`) is never interrupted.

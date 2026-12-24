@@ -107,6 +107,7 @@ impl App {
             saved_host_baseline: None,
             saved: vec![],
             saved_dirty: Vec::new(),
+            saved_unwritten: Vec::new(),
             applied_look: None,
             save_look: None,
             save_read: 0,

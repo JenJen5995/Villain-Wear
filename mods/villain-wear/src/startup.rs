@@ -66,14 +66,20 @@ pub(crate) fn configure_features(game: usize, cfg: &str, frame_hook_on: bool, sw
     // the title's own dressing of the played character keeps the worn look (dress_gate.rs); dress_gate = on|off, default off
     crate::dress_gate::configure(cfg);
     // Protagonist Swap built in (pswap, owner 12-12): on unless an external one is loaded or the config says off
-    let builtin_swap = !swap_dll_loaded && builtin_swap_on;
-    if builtin_swap {
+    let mut external = swap_dll_loaded;
+    if !external && builtin_swap_on {
         if let Some(dir) = data_dir {
-            crate::pswap::start(dir.to_path_buf(), game);
-            log("look swap: Protagonist Swap 2.2 built in (its settings in villain-wear-settings.txt, its log here)");
+            external = crate::pswap::start(dir.to_path_buf(), game);
+            log(if external {
+                "look swap: another mod swaps the leads (Protagonist Swap); the built-in swap and looks put back by themselves stay off"
+            } else {
+                "look swap: Protagonist Swap 2.2 built in (its settings in villain-wear-settings.txt, its log here)"
+            });
         }
     }
-    let swap_loaded = swap_dll_loaded || builtin_swap;
+    crate::data_files::EXTERNAL_SWAP.store(external, Ordering::Relaxed);
+    let builtin_swap = !external && builtin_swap_on;
+    let swap_loaded = external || builtin_swap;
     // our own appearance swap (owner 12-11; findings/DV-appearance-swap.md); off while Protagonist Swap is on
     crate::appearance::configure(cfg, swap_loaded, builtin_swap);
     crate::story_body::configure(cfg);

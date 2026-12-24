@@ -1,4 +1,4 @@
-Villain Wear 0.2.3-beta.7 - corresponding source for both release binaries
+Villain Wear 0.2.3-rc.1 - corresponding source for both release binaries
 ===================================================================
 License: GPL-3.0-or-later (LICENSE). Third-party notices: mods/villain-wear/NOTICE.md,
 mods/villain-wear/NOTICE-Z-ROX.md, THIRD-PARTY-LICENSES.txt, RUST-STD-COPYRIGHT.txt.
@@ -6,27 +6,23 @@ mods/villain-wear/NOTICE-Z-ROX.md, THIRD-PARTY-LICENSES.txt, RUST-STD-COPYRIGHT.
 Source revision
   repository   : the author's fork of PengVIn (https://github.com/lobomfz/PengVIn).
                  The commit is not pushed to that repository; this archive is its published form.
-  commit       : ec391e92917a94078f15550fb7b059bb20a7d809
-  subject      : feat(villain-wear): the whole look comes back after a restart or a load
+  commit       : 1c6479c67d39658db9cddddcfbfb58974e0f6b57
+  subject      : fix(villain-wear): hair lost during a load comes back
   this archive : git archive of that commit, paths mods/villain-wear, crates/pengvin-mod, LICENSE,
                  rust-toolchain.toml, rustfmt.toml, clippy.toml; plus the files listed under
-                 "Added for publication". The only edits to files from the commit are to
-                 mods/villain-wear/README.md and to two tests that failed at random, in
-                 mods/villain-wear/src/hook.rs and
-                 mods/villain-wear/cac-menu/render/tests/adversarial.rs.
+                 "Added for publication".
   Cargo.toml   : NOT the original root manifest. Only the members list is reduced to
                  crates/pengvin-mod, mods/villain-wear, mods/villain-wear/cac-menu/*; every other
                  line is copied verbatim from the commit's root Cargo.toml.
   Cargo.lock   : the commit's lock file cut down by Cargo to the packages these members use, with
                  the same versions, so that builds with --locked work.
 
-Binaries this corresponds to (GitHub release v0.2.3-beta.7 of Villain-GH/Villain-Wear)
-  Linux   Villain-Wear-v0.2.3-beta.7-PengVIn.tar.gz : villain-wear/libvillain_wear.so
-          sha256 db5126c9ec42c03f3fc83a8f3db532ce19b17abc2b594080e62fdb31bfe28f03
-          0 %ymm instructions, x86-64-v2.
-          Built from this archive with ./build.sh (below).
-  Windows Villain-Wear-v0.2.3-beta.7.zip : villain-wear.dll (also attached on its own)
-          sha256 ce83cbf8ed5b1473b69d2da800e534a79f458c13ec4e7c7110f3c5d33c1aad96
+Binaries this corresponds to (GitHub release v0.2.3-rc.1 of Villain-GH/Villain-Wear)
+  Linux   Villain-Wear-v0.2.3-rc.1-PengVIn.tar.gz : villain-wear/libvillain_wear.so
+          Built from the tag by .github/workflows/ci.yml, x86-64-v2. Its checksum is in the release's
+          SHA256SUMS-PengVIn.txt, and `gh attestation verify` shows where it was built.
+  Windows Villain-Wear-v0.2.3-rc.1.zip : villain-wear.dll (also attached on its own)
+          sha256 ca9595defd51be307fd8f2afd64c08012e33d28a9d5a3f24394af028c59e22fe
           Built from the commit with mods/villain-wear/windows/build.sh (output cac_menu.dll,
           renamed villain-wear.dll).
 

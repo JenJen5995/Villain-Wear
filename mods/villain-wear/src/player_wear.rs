@@ -108,6 +108,14 @@ const EQUIP_REASON: u64 = 0;
 
 /// The menu's confirmed Wear (UI thread sets, script thread takes).
 static REQUEST: AtomicBool = AtomicBool::new(false);
+/// The player's model when the pending request was made: a request never dresses another character.
+static ASKED_FOR: AtomicU64 = AtomicU64::new(0);
+
+fn raise_request() {
+    ASKED_FOR.store(crate::coll_dress::PLAYER_MODEL.load(Relaxed), Relaxed);
+    REQUEST.store(true, Release);
+}
+
 /// The takeover's base look, when it publishes it (frame thread).
 static BASE: Mutex<Option<Vec<u32>>> = Mutex::new(None);
 /// The variants a kept outfit (Outfits category) gives the base's pieces (frame thread): they win over the player's.
@@ -195,7 +203,7 @@ pub(crate) fn request_undress(look: Vec<u32>) {
     }
     RESTORE.store(false, Release);
     STRICT.store(false, Release);
-    REQUEST.store(true, Release);
+    raise_request();
     emit("player_wear_requested", &[("source", "undress".into())]);
 }
 
@@ -212,7 +220,7 @@ fn tell(s: &str, good: bool) {
 pub fn request_restore() {
     RESTORE.store(true, Release);
     STRICT.store(false, Release);
-    REQUEST.store(true, Release);
+    raise_request();
     emit("player_wear_restore_requested", &[]);
 }
 
@@ -235,7 +243,7 @@ pub fn request_saves_only() {
     if no_eye || saves_only_needs_eye_wear(eye_changed, global, eye_on, has_child) {
         RESTORE.store(false, Release);
         STRICT.store(false, Release);
-        REQUEST.store(true, Release);
+        raise_request();
         emit("player_wear_requested", &[("why", "eye_colour".into())]);
     } else {
         emit("player_wear_saves_only", &[]);
@@ -286,7 +294,7 @@ fn request_as(strict: bool) {
     crate::fitness::wear_save();
     crate::eye_colour::wear_save();
     crate::addon_host::panels_wear_save();
-    REQUEST.store(true, Release);
+    raise_request();
     emit("player_wear_requested", &[]);
 }
 
@@ -492,7 +500,7 @@ fn live_eye_tick() {
     LIVE_EYE_START.store(true, Release);
     RESTORE.store(false, Release);
     STRICT.store(false, Release);
-    REQUEST.store(true, Release);
+    raise_request();
     emit("player_wear_requested", &[("why", "eye_colour_at_load".into()), ("model", pl::hex64(model))]);
 }
 
@@ -606,7 +614,7 @@ fn saved_hairstyle_for(model: u64) -> Option<(u32, u32)> {
 }
 
 fn save_hairstyle_for(model: u64, pick: Option<(u32, u32)>) {
-    if !is_story_lead_model(model) {
+    if !is_story_lead_model(model) || (pick.is_some() && crate::data_files::external_swap()) {
         return;
     }
     let model = hair_key(model);
@@ -653,7 +661,8 @@ fn put_hair_on(model: u64, worn: &[u32], (hair, var): (u32, u32), why: &str) {
     LIVE_EYE_START.store(true, Release);
     RESTORE.store(false, Release);
     STRICT.store(false, Release);
-    REQUEST.store(true, Release);
+    raise_request();
+    crate::log(&format!("hair: {why}: puts {hair:#010x} back on {model:#018x}"));
     emit("player_wear_requested", &[("why", why.into()), ("model", pl::hex64(model)), ("item", pl::hex32(hair)), ("var", pl::hex32(var))]);
 }
 
@@ -709,7 +718,9 @@ fn live_hair_tick() {
         return;
     }
     let headwear = |i: u32| crate::catalog_category(i).is_some_and(|c| pl::is_headwear_cat(&c));
-    match watch.see(pick.0, hair, clothes_of(&worn), &headwear) {
+    let (over, ..) = cac_core::styles::headwear_hair(&worn, &mut |i| crate::catalog_category(i), &crate::headwear_hair_var);
+    let covered = over != cac_core::styles::HeadwearKind::None;
+    match watch.see(pick.0, hair, covered, clothes_of(&worn), &headwear) {
         wl::HairSeen::Same if hair == Some(pick.0) => {
             let Some(words) = live_slot_words(pick.0) else { return };
             let read = || capture_appearance(me).ok()?.into_iter().find(|p| p.0 == pick.0).map(|p| p.1);
@@ -796,7 +807,7 @@ fn story_outfit(male: bool) -> u32 {
 
 /// A Wear ended with `pairs` on the lead of `model`: that is the look to come back to.
 fn keep_worn(model: u64, pairs: &[(u32, u32)]) {
-    if !is_story_lead_model(model) || pairs.is_empty() {
+    if !is_story_lead_model(model) || pairs.is_empty() || crate::data_files::external_swap() {
         return;
     }
     let key = hair_key(model);
@@ -930,7 +941,7 @@ fn put_kept_on(worn: &[u32], kept: &[(u32, u32)], story: bool, why: &str) -> boo
     LIVE_EYE_START.store(true, Release);
     RESTORE.store(false, Release);
     STRICT.store(false, Release);
-    REQUEST.store(true, Release);
+    raise_request();
     emit("player_wear_requested", &[("why", why.into()), ("pieces", kept.len().to_string()), ("story", story.to_string())]);
     true
 }
@@ -964,6 +975,8 @@ enum Step {
 struct Job {
     /// The player (the guards); `who` is the ped dressed (the player, or the other lead's ped).
     me: H,
+    /// The player's model at the start: whose look and hair this is, also when the job ends.
+    model: u64,
     who: H,
     whom: Who,
     /// "Jason" / "Lucia" for the other lead's lines, "" for the player.
@@ -1413,7 +1426,7 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
     // never worn nude (owner 12-16): underwear for an uncovered chest or hips, as on the preview copy. Only on the live
     // look: the wardrobe plan and the worn base keep the look as chosen.
     let shown = if source == "undress" { look.clone() } else { crate::coll_dress::covered(&look) };
-    let mut job = Job { me, who, whom, name, look: shown, inv, male, before: Vec::new(), plan: None, calls: Vec::new(), call_failed: Vec::new(), live_only: Vec::new(), restore: source == "start_outfit", from_live: source == "live_worn", base_vars, eye_wait_since: None, step: Step::Live, pairs: Vec::new(), strict, undo_refused: None, plan_look: look.clone(), before_hair, before_worn, kept: source == "live_worn" && KEPT_DRESS.lock().is_ok_and(|d| d.is_some()), unlock: Vec::new(), spot: None };
+    let mut job = Job { me, model: crate::coll_dress::PLAYER_MODEL.load(Relaxed), who, whom, name, look: shown, inv, male, before: Vec::new(), plan: None, calls: Vec::new(), call_failed: Vec::new(), live_only: Vec::new(), restore: source == "start_outfit", from_live: source == "live_worn", base_vars, eye_wait_since: None, step: Step::Live, pairs: Vec::new(), strict, undo_refused: None, plan_look: look.clone(), before_hair, before_worn, kept: source == "live_worn" && KEPT_DRESS.lock().is_ok_and(|d| d.is_some()), unlock: Vec::new(), spot: None };
     match wardrobe {
         Ok((items, spot)) => match wl::plan_with(&items, &look, &in_wardrobe_catalog, source == "undress") {
             Ok(p) => {
@@ -1459,14 +1472,24 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
 pub fn tick() {
     save_look_tick();
     live_eye_tick();
-    live_hair_tick();
-    kept_look_tick();
+    if !crate::data_files::external_swap() {
+        live_hair_tick();
+        kept_look_tick();
+    }
     let now = crate::preview_copy::now_ms();
     let Ok(mut slot) = JOB.try_lock() else { return };
     if REQUEST.swap(false, AcqRel) {
         let restore = RESTORE.swap(false, AcqRel);
         let strict = STRICT.swap(false, AcqRel);
-        if slot.is_some() {
+        if !wl::same_character(ASKED_FOR.load(Relaxed), crate::coll_dress::PLAYER_MODEL.load(Relaxed)) {
+            emit("player_wear_cancelled", &[("why", "character_changed".into())]);
+            UNDRESS.lock().unwrap_or_else(|e| e.into_inner()).take();
+            LIVE_HAIR_SWAP.lock().unwrap_or_else(|e| e.into_inner()).take();
+            KEPT_DRESS.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if !LIVE_EYE_START.swap(false, AcqRel) {
+                tell("Wear: you changed character first. Nothing changed.", false);
+            }
+        } else if slot.is_some() {
             emit("player_wear_busy", &[]);
             LIVE_EYE_START.store(false, Release);
             KEPT_DRESS.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -1490,6 +1513,17 @@ pub fn tick() {
         }
         emit("player_wear_aborted", &[("why", "partner_gone".into()), ("calls_done", calls_done(job).to_string())]);
         tell(&format!("Wear stopped: {} left the world. Their wardrobe keeps what was saved so far.", job.name), false);
+        *slot = None;
+        return;
+    }
+    if player().is_some_and(|p| p != job.me) || !wl::same_character(job.model, crate::coll_dress::PLAYER_MODEL.load(Relaxed)) {
+        if let Some(c) = live_coll(job) {
+            release(c);
+        }
+        emit("player_wear_aborted", &[("why", "character_changed".into()), ("calls_done", calls_done(job).to_string())]);
+        if !job.from_live {
+            tell("Wear stopped: you changed character.", false);
+        }
         *slot = None;
         return;
     }
@@ -1879,7 +1913,7 @@ fn finish(j: &mut Job, live: bool) -> bool {
         // Persist chosen hairstyle across game restarts (cleared on Restore; only written when hairstyle changed
         // or was already persisted for this lead, so changing clothes alone never locks hair).
         if live {
-            let model = crate::coll_dress::PLAYER_MODEL.load(Relaxed);
+            let model = j.model;
             if j.restore {
                 save_hairstyle_for(model, None);
             } else if let Some(&(hair_item, hair_var)) = j.pairs.iter().find(|&&(i, _)| is_hairstyle_item(i)) {
@@ -1901,7 +1935,7 @@ fn finish(j: &mut Job, live: bool) -> bool {
         }
         if live {
             // kept over the next load and restart, and followed from here on
-            let model = crate::coll_dress::PLAYER_MODEL.load(Relaxed);
+            let model = j.model;
             let key = hair_key(model);
             if let Ok(mut w) = KEPT_WATCH.lock() {
                 let w = w.get_or_insert_with(Default::default);
@@ -1919,7 +1953,7 @@ fn finish(j: &mut Job, live: bool) -> bool {
             w.get_or_insert_with(Default::default).dressed(false);
         }
         if j.kept {
-            KEPT_DONE.store(hair_key(crate::coll_dress::PLAYER_MODEL.load(Relaxed)), Relaxed);
+            KEPT_DONE.store(hair_key(j.model), Relaxed);
         }
     }
     if j.whom == Who::Partner && live {

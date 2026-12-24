@@ -499,6 +499,29 @@ pub(crate) fn read_ped_pool(base: usize) -> Option<RawPool> {
     parse_ped_pool(&raw)
 }
 
+/// The title's own folder, from the path its imported GetModuleFileNameW gives it. The launcher answers with the
+/// original file, not its cache copy, so this holds however the launcher was started.
+fn title_folder() -> Option<PathBuf> {
+    let base = crate::GAME_BASE.load(Acquire);
+    if base == 0 {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let len = guarded(|| {
+        let slot = crate::iat::import_slot(base, "api-ms-win-core-libraryloader-l1-2-0.dll", "GetModuleFileNameW")?;
+        // SAFETY: `slot` is the title's own import entry of this function, filled when the title was loaded.
+        let f = unsafe { *(slot as *const Option<unsafe extern "system" fn(*mut std::ffi::c_void, *mut u16, u32) -> u32>) }?;
+        // SAFETY: a null module asks for the title's own path; the buffer holds 1024 units.
+        Some(unsafe { f(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32) } as usize)
+    })
+    .ok()
+    .flatten()?;
+    if len == 0 || len >= buf.len() {
+        return None;
+    }
+    PathBuf::from(String::from_utf16_lossy(&buf[..len])).parent().map(Path::to_path_buf)
+}
+
 pub(crate) fn game_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let mut add = |p: PathBuf| {
@@ -510,6 +533,9 @@ pub(crate) fn game_roots() -> Vec<PathBuf> {
         if !g.is_empty() {
             add(PathBuf::from(g));
         }
+    }
+    if let Some(p) = title_folder() {
+        add(p);
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

@@ -2990,7 +2990,8 @@ unsafe extern "win64" fn tick(_regs: *mut Regs) {
 
 /// Runs one Protagonist Swap tick on the title's frame thread.
 pub(crate) fn tick_now() {
-    if UNLOADING.load(Acquire) {
+    // without our hooks (another mod swaps, or they were refused) there is nothing to keep up
+    if UNLOADING.load(Acquire) || !super::INSTALLED.load(Acquire) {
         return;
     }
     BUSY.fetch_add(1, AcqRel);

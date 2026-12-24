@@ -315,15 +315,18 @@ pub fn load_all() -> (Vec<(String, Appearance)>, Vec<(String, Appearance)>) {
 }
 
 /// Atomically persists `looks` for `lead` beside the DLL (backing up any corrupt existing file to `.bad` once).
-pub fn save_lead(lead: Gender, looks: &[(String, Appearance)]) {
+/// False: the file was not written.
+pub fn save_lead(lead: Gender, looks: &[(String, Appearance)]) -> bool {
     let Some(dir) = data_dir() else {
         crate::log("saved_looks: data_dir unavailable; save skipped");
-        return;
+        return false;
     };
-    match save_lead_in(&dir, lead, looks) {
+    let done = save_lead_in(&dir, lead, looks);
+    match &done {
         Ok(()) => crate::log(&format!("saved_looks: wrote {} look(s) to {}", looks.len(), looks_file(lead))),
         Err(e) => crate::log(&format!("saved_looks: {} not written ({e})", looks_file(lead))),
     }
+    done.is_ok()
 }
 
 /// Piece count of `lead`'s quick-outfit slot (cached atomically after first disk check).
@@ -902,7 +905,7 @@ pub fn tick() {
     }
 
     // 2. Auto-apply "Set startup" quick outfit once per session per lead (never onto a swapped-in NPC model).
-    if !allow_startup_quick_outfit(
+    if crate::data_files::external_swap() || !allow_startup_quick_outfit(
         crate::vise_link::cutscene_playing(),
         crate::model_swap::playing_other(),
         crate::coll_dress::PLAYER_MODEL.load(Relaxed),
