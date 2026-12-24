@@ -143,8 +143,13 @@ pub(super) const NO_DEFAULT_EXTRA: &[(u32, Option<u32>)] = &[
     (0x8c89_6b7a, Some(0x1e2f_0834)),
 ];
 
+/// The first variant of all 188 catalog shoes that have no default element, and the one the game itself gives the
+/// player's 2d1e84d4 (villain-wear-player-pairs.tsv).
+pub(super) const SHOE_VAR: u32 = 0x1e2f_0834;
+
 /// `fix_missing_default` for fur items (`FUR_ITEMS`) and the verified non-fur items lacking a default element
-/// (`NO_DEFAULT_EXTRA`), with an explicit fallback winning over `no_default_var` when pinned.
+/// (`NO_DEFAULT_EXTRA`), with an explicit fallback winning over `no_default_var` when pinned. Also every shoe without
+/// one (`SHOE_VAR`): sent the default, 2d1e84d4 and f4f941c2 pushed the trousers and the shirt off (run 12-24).
 pub fn fix_fur_default_vars(pairs: &mut [(u32, u32)], no_default_var: &dyn Fn(u32) -> Option<u32>) -> Vec<u32> {
     fix_missing_default(pairs, &|i| {
         if let Some(&(_, fallback)) = NO_DEFAULT_EXTRA.iter().find(|&&(id, _)| id == i) {
@@ -153,7 +158,7 @@ pub fn fix_fur_default_vars(pairs: &mut [(u32, u32)], no_default_var: &dyn Fn(u3
         if FUR_ITEMS.get().is_some_and(|f| f.binary_search(&i).is_ok()) {
             return no_default_var(i);
         }
-        None
+        no_default_var(i).filter(|v| *v == SHOE_VAR)
     })
 }
 

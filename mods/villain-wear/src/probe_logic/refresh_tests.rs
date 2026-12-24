@@ -28,6 +28,8 @@ struct Calls {
     undrawn: Vec<u32>,
     /// (piece, other): putting the piece on pushes the other, of another slot, off.
     displace: Vec<(u32, u32)>,
+    /// (piece, other): the title leaves the other off a whole outfit that has both.
+    clash: Vec<(u32, u32)>,
 }
 
 impl Calls {
@@ -50,7 +52,8 @@ impl DressLink for Link {
     fn post(&mut self, _: u32, _: usize, look: &[u32]) {
         let mut c = self.0.borrow_mut();
         c.posts.push(look.to_vec());
-        c.wearing = look.iter().map(|&i| c.kid(i)).collect();
+        let off: Vec<u32> = c.clash.iter().filter(|d| look.contains(&d.0)).map(|d| d.1).collect();
+        c.wearing = look.iter().filter(|i| !off.contains(i)).map(|&i| c.kid(i)).collect();
     }
     fn poll(&mut self, _: u32) -> DressAnswer {
         DressAnswer::Applied { asked: 3, refused: 0 }
@@ -539,4 +542,101 @@ fn picking_a_piece_learned_as_undrawn_tries_it_again() {
     let mut r = hair_run();
     r.t.adopt_styled(Some((77, SHIRT)), 0);
     assert!(!undrawn_items().contains(&SHIRT));
+}
+
+const BOOTS: u32 = 0x5003;
+
+fn clothes_catalog(i: u32) -> Option<String> {
+    match i {
+        SHOES | BOOTS => Some("Shoes".into()),
+        TOP => Some("T-Shirts & Tops".into()),
+        CORAL => Some("Pants".into()),
+        _ => None,
+    }
+}
+
+/// Dressed in a top, trousers and shoes, all read back worn, no preview; boots push the clothes off when put on alone.
+fn shoe_run(clash: &[(u32, u32)]) -> Run {
+    let mut r = Run::settled(HAT, &[HEAD, TOP, SHOES, CORAL], 60);
+    r.t.set_catalog(Box::new(clothes_catalog));
+    r.t.adopt(None);
+    pick(&mut r, SHOES);
+    r.t.pinned = None;
+    r.t.idx = r.t.items.len();
+    r.run(4_000);
+    assert!(r.t.cover_seen.contains(&TOP) && r.t.cover_seen.contains(&CORAL), "{:?} {:#?}", r.t.cover_seen, r.lines);
+    let mut c = r.calls.borrow_mut();
+    c.displace = vec![(BOOTS, TOP), (BOOTS, CORAL)];
+    c.clash = clash.to_vec();
+    drop(c);
+    r
+}
+
+#[test]
+fn shoes_that_push_clothes_off_leave_the_outfit_whole() {
+    let _g = lock();
+    // run 12-24 01:48:51: Lightweight Tactical Boots previewed, the shirt was dropped from the outfit
+    let mut r = shoe_run(&[]);
+    pick(&mut r, BOOTS);
+    r.run(6_000);
+    assert_eq!(r.said("takeover_cover_again"), 1, "dressed whole once, no loop: {:#?}", r.lines);
+    assert_eq!(r.said("takeover_cover_missing") + r.said("takeover_cover_off"), 0, "{:#?}", r.lines);
+    assert!(r.t.baseline.contains(&TOP) && r.t.baseline.contains(&CORAL), "{:?}", r.t.baseline);
+    let w = r.calls.borrow().wearing.clone();
+    assert!(w.contains(&BOOTS) && w.contains(&TOP) && w.contains(&CORAL) && !w.contains(&SHOES), "{w:?}");
+}
+
+#[test]
+fn clothes_that_never_go_with_a_previewed_shoe_come_back_after_it() {
+    let _g = lock();
+    let mut r = shoe_run(&[(BOOTS, CORAL)]);
+    pick(&mut r, BOOTS);
+    r.run(8_000);
+    assert_eq!((r.said("takeover_cover_again"), r.said("takeover_cover_off")), (1, 1), "no loop: {:#?}", r.lines);
+    assert!(r.t.baseline.contains(&CORAL), "still in the outfit: {:#?}", r.lines);
+    let last = r.calls.borrow().posts.last().cloned().unwrap();
+    assert!(!last.contains(&CORAL) && (last.contains(&PARLOR_BRIEF_F) || last.contains(&PARLOR_BRIEF_M)), "covered meanwhile: {last:x?}");
+    r.t.pinned = None;
+    r.t.phase = TPhase::Idle;
+    r.run(6_000);
+    let w = r.calls.borrow().wearing.clone();
+    assert!(w.contains(&CORAL) && w.contains(&TOP) && w.contains(&SHOES) && !w.contains(&BOOTS), "{w:?} {:#?}", r.lines);
+}
+
+#[test]
+fn a_kept_shoe_the_trousers_never_go_with_ends_without_a_loop() {
+    let _g = lock();
+    let mut r = shoe_run(&[(BOOTS, CORAL)]);
+    KIND_CHANGES.lock().unwrap().push((vec![SHOES], vec![(BOOTS, 0)]));
+    r.cmd(TakeoverCmd::KindChange);
+    r.run(9_000);
+    assert_eq!((r.said("takeover_cover_again"), r.said("takeover_cover_missing")), (1, 1), "{:#?}", r.lines);
+    assert!(r.t.baseline.contains(&TOP) && r.t.baseline.contains(&BOOTS) && !r.t.baseline.contains(&CORAL), "{:x?}", r.t.baseline);
+}
+
+#[test]
+fn clothes_that_never_drew_still_leave_the_base() {
+    let _g = lock();
+    let mut r = Run::settled(HAT, &[HEAD, TOP, SHOES], 60);
+    r.t.set_catalog(Box::new(clothes_catalog));
+    r.calls.borrow_mut().undrawn = vec![CORAL];
+    r.calls.borrow_mut().clash = vec![(HEAD, CORAL)];
+    KIND_CHANGES.lock().unwrap().push((vec![], vec![(CORAL, 0)]));
+    r.cmd(TakeoverCmd::KindChange);
+    r.run(6_000);
+    assert_eq!((r.said("takeover_cover_again"), r.said("takeover_cover_missing")), (0, 1), "{:#?}", r.lines);
+    assert!(!r.t.baseline.contains(&CORAL));
+}
+
+#[test]
+fn a_shoe_without_a_default_variant_goes_out_on_its_own() {
+    let (boots, chosen, sneaker, hoodie) = (0x2d1e_84d4, 0xf4f9_41c2, 0xaf3b_792a, 0x1234_5678);
+    let mut pairs = [(boots, DEFAULT_PACK), (chosen, 0x3d26_f8c9), (sneaker, DEFAULT_PACK), (hoodie, DEFAULT_PACK)];
+    let changed = fix_fur_default_vars(&mut pairs, &|i| match i {
+        0x2d1e_84d4 | 0xf4f9_41c2 => Some(0x1e2f_0834),
+        0x1234_5678 => Some(0xbb69_b006),
+        _ => None,
+    });
+    assert_eq!(changed, vec![boots]);
+    assert_eq!(pairs, [(boots, 0x1e2f_0834), (chosen, 0x3d26_f8c9), (sneaker, DEFAULT_PACK), (hoodie, DEFAULT_PACK)], "chosen styles, shoes with a default and other clothes stay");
 }

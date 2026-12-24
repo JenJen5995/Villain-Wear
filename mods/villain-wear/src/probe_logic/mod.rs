@@ -278,6 +278,13 @@ pub struct Takeover {
     /// Hairstyles read back worn on this copy, each with whether it was dressed again after going missing: these draw on
     /// this body, so one missing later lost its place or is late, and is never learned as undrawn (dexter 12-23).
     hair_seen: Vec<(u32, bool)>,
+    /// Body-covering clothes read back worn on this copy, or kept while worn: they draw on this body, so one missing
+    /// later was pushed off by another piece and is never dropped from the base for a preview (run 12-24: shoes).
+    cover_seen: Vec<u32>,
+    /// The shown look (preview or None for the base, `preview_no`) already dressed whole once for clothes pushed off.
+    cover_tried: Option<(Option<u32>, u32)>,
+    /// Clothes that do not go on together with a preview (item, `preview_no`): off while it is shown, still in the base.
+    cover_off: Option<(u32, u32, Vec<u32>)>,
     /// Extra readbacks spent waiting for a hairstyle of the current look (`HAIR_WAITS`).
     hair_waits: u8,
     /// The preview item one readback (taken `COLL_CHECK_MS` after the apply) lacked: a miss counts only when the next

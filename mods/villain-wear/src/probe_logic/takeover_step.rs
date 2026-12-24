@@ -90,6 +90,9 @@ impl Takeover {
                 self.baseline = s.base.clone().or_else(|| s.worn.clone()).unwrap_or_default();
                 self.own_worn = s.worn.clone().unwrap_or_default();
                 self.hair_seen.clear();
+                self.cover_seen.clear();
+                self.cover_tried = None;
+                self.cover_off = None;
                 self.start = self.baseline.clone();
                 self.restore_failed.clear();
                 self.restore_tries.clear();

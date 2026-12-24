@@ -86,7 +86,7 @@ const MAIN_LOG_EVENTS: &[&str] = &[
     "item_not_in_table", "item_not_worn", "mesh_patch_refused", "player_wear_aborted", "player_wear_failed",
     "player_wear_hairstyle_cleared_ingame", "player_wear_live_failed",
     "player_wear_refused", "takeover_addon_unshown", "takeover_apply_look_empty", "takeover_coll_failed",
-    "takeover_cover_missing", "takeover_fault", "takeover_fault_detail", "takeover_fur_unshown", "takeover_hair_missing",
+    "takeover_cover_again", "takeover_cover_missing", "takeover_cover_off", "takeover_fault", "takeover_fault_detail", "takeover_fur_unshown", "takeover_hair_missing",
     "takeover_lost", "takeover_not_drawn_reverted", "takeover_off_failed", "takeover_preview_missing",
     "takeover_preview_refused_restore", "takeover_refused", "takeover_restore_failed", "takeover_shed_failed",
     "takeover_single_failed", "takeover_single_off_failed", "takeover_single_refused",

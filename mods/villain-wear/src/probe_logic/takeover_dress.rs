@@ -288,6 +288,10 @@ impl Takeover {
                 }
             }
         }
+        if let Some((_, _, off)) = self.cover_off.as_ref().filter(|(i, no, _)| item == Some(*i) && *no == self.preview_no) {
+            comp.look.retain(|i| !off.contains(i));
+            cover_bare_pieces(&mut comp.look, edited_body(), &mut |i| self.known_cat(i));
+        }
         self.strip_mask_hair(&mut comp.look, s.mtype, dress);
         self.strip_under_suit(&mut comp.look);
         self.keep_body_parts(&mut comp.look);
@@ -305,6 +309,7 @@ impl Takeover {
         // the check of the last look is over: once this one is applied the copy wears it, and the old look's pieces
         // would read as missing (owner 12-17 video: a Fox preview made the Cat body "missing" from the base look)
         self.coll_check = None;
+        self.cover_tried = self.cover_tried.filter(|t| *t == (item, self.preview_no));
         self.hair_waits = 0;
         self.parlor_shown = parlor_on();
         self.addon_tab_shown = addon_tab_on();
@@ -559,6 +564,32 @@ impl Takeover {
                 // worn again whenever it is picked (owner 12-17: banned shorts stayed off after the menu reopened)
                 if !cac_core::addon::is_loaded() && !crate::capture::is_on() && !crate::model_swap::foreign_catalog() {
                     let bare: Vec<u32> = missing.iter().copied().filter(|i| self.baseline.contains(i) && self.known_cat(*i).is_some_and(|c| covers_body(&c))).collect();
+                    for &i in look.iter().filter(|i| !missing.contains(i)) {
+                        if !self.cover_seen.contains(&i) && self.known_cat(i).is_some_and(|c| covers_body(&c)) {
+                            self.cover_seen.push(i);
+                        }
+                    }
+                    // a pick that does not draw is taken off below, and what it pushed off goes on again with the base
+                    let undrawn_pick = shown.is_some_and(|(i, _)| missing.contains(&i));
+                    if bare.is_empty() {
+                        self.cover_tried = None;
+                    } else if !undrawn_pick && bare.iter().all(|i| self.cover_seen.contains(i)) {
+                        // worn before, so pushed off by a piece put on alone: the whole look once more, and when a
+                        // preview still does not go with them they are off for that preview only
+                        let item = shown.map(|(i, _)| i);
+                        let now_shown = (item, self.preview_no);
+                        if self.cover_tried != Some(now_shown) {
+                            self.cover_tried = Some(now_shown);
+                            log("takeover_cover_again", &[("items", item_list(&bare))]);
+                            return self.coll_post(now, item, Post::Whole("cover_again"), s, dress, log);
+                        }
+                        if let Some(i) = item {
+                            log("takeover_cover_off", &[("items", item_list(&bare)), ("for", format!("{i:08x}"))]);
+                            self.cover_off = Some((i, self.preview_no, bare));
+                            return self.coll_post(now, item, Post::Whole("cover_off"), s, dress, log);
+                        }
+                    }
+                    let bare: Vec<u32> = bare.into_iter().filter(|i| !undrawn_pick || !self.cover_seen.contains(i)).collect();
                     if !bare.is_empty() {
                         self.baseline.retain(|i| !bare.contains(i));
                         self.base_vars.retain(|(i, _)| !bare.contains(i));
