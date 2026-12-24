@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,21 +27,67 @@ jobs:
       - name: Toolchain (version from rust-toolchain.toml)
         run: rustup toolchain install
 
+      - name: Versions agree
+        run: |
+          python3 - <<'PY'
+          import os, sys, tomllib
+          read = lambda path: tomllib.load(open(path, "rb"))
+          version = read("mods/villain-wear/mod.toml")["version"]
+          found = {
+              "Cargo.toml": read("mods/villain-wear/Cargo.toml")["package"]["version"],
+              "Cargo.lock": next(p["version"] for p in read("Cargo.lock")["package"] if p["name"] == "villain-wear"),
+          }
+          if os.environ["GITHUB_REF_TYPE"] == "tag":
+              found["the tag"] = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          wrong = [f"{where} has {v}" for where, v in found.items() if v != version]
+          if wrong:
+              sys.exit(f"mod.toml has version {version}, but " + ", ".join(wrong))
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"VERSION={version}\n")
+          PY
+
       - name: Tests
         run: cargo test --release --locked
 
       - name: Build
         run: cargo build --release --locked -p villain-wear
 
+      - name: Check the library
+        run: |
+          so=target/release/libvillain_wear.so
+          exports=$(nm -D --defined-only "$so" | awk '{print $NF}' | sort | paste -sd' ')
+          [ "$exports" = "pengvin_mod_entry" ] || { echo "exports more or less than pengvin_mod_entry: $exports"; exit 1; }
+          needs=$(ldd "$so")
+          if grep "not found" <<< "$needs"; then exit 1; fi
+          glibc=$(objdump -T "$so" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+          newest=$(printf '%s\n' "$glibc" GLIBC_2.38 | sort -V | tail -n 1)
+          [ "$newest" = GLIBC_2.38 ] || { echo "needs $glibc, and players may have GLIBC_2.38"; exit 1; }
+          echo "exports $exports, needs $glibc"
+
       - name: Package
         run: |
-          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' mods/villain-wear/mod.toml)
           mkdir -p dist/villain-wear
-          cp target/release/libvillain_wear.so LICENSE dist/villain-wear/
+          cp target/release/libvillain_wear.so LICENSE THIRD-PARTY-LICENSES.txt RUST-STD-COPYRIGHT.txt dist/villain-wear/
           (cd mods/villain-wear && cp -r mod.toml icon.svg README.md NOTICE.md NOTICE-Z-ROX.md release-render.txt \
-            villain-wear-furcopies villain-wear-meshpatch-fur "$OLDPWD/dist/villain-wear/")
-          (cd dist && tar czf "Villain-Wear-v$ver-PengVIn.tar.gz" villain-wear && rm -r villain-wear)
-          (cd dist && sha256sum ./*.tar.gz | tee SHA256SUMS-PengVIn.txt)
+            villain-wear-furcopies villain-wear-meshpatch-fur "$GITHUB_WORKSPACE/dist/villain-wear/")
+          cd dist
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "Villain-Wear-v$VERSION-PengVIn.tar.gz" villain-wear
+          rm -r villain-wear
+          sha256sum ./*.tar.gz | tee SHA256SUMS-PengVIn.txt
+
+      - name: Check the archive
+        run: |
+          python3 - <<'PY'
+          import os, sys, tarfile
+          with tarfile.open(f"dist/Villain-Wear-v{os.environ['VERSION']}-PengVIn.tar.gz") as tar:
+              files = tar.getmembers()
+          wrong = [f.name for f in files if not (f.isfile() or f.isdir()) or f.uid or f.gid or f.uname or f.gname]
+          if wrong:
+              sys.exit(f"a link, or a file with an owner: {wrong}")
+          if any(f.name.split("/")[0] != "villain-wear" for f in files):
+              sys.exit("the mod's folder is not at the top")
+          print(len(files), "files and folders")
+          PY
 
       - uses: actions/upload-artifact@v7
         with:
@@ -46,44 +96,51 @@ jobs:
 
   release:
     # A v* tag makes a draft release with the PengVIn archive. Add the Windows files and the notes, then publish.
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ASSET: Villain-Wear-${{ github.ref_name }}-PengVIn.tar.gz
     steps:
+      - name: The tag has no release yet
+        run: |
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "$GITHUB_REF_NAME already has a release or a draft"; exit 1
+          fi
+
       - uses: actions/download-artifact@v8
         with:
+          name: villain-wear-pengvin
           path: dist
-          merge-multiple: true
 
-      - uses: actions/checkout@v7
+      - name: Attest where the archive was built
+        uses: actions/attest@v4
         with:
-          path: src
-
-      - name: Tag matches mod.toml
-        run: |
-          test -f "dist/Villain-Wear-$GITHUB_REF_NAME-PengVIn.tar.gz" \
-            || { echo "tag $GITHUB_REF_NAME does not match the version in mod.toml"; exit 1; }
+          subject-path: dist/*.tar.gz
 
       - name: Draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft \
-            --title "Villain Wear $GITHUB_REF_NAME" --notes "(write before publishing)"
+          kind=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then kind=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "dist/$ASSET" dist/SHA256SUMS-PengVIn.txt --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag "${kind[@]}" --title "Villain Wear $GITHUB_REF_NAME" --notes "(write before publishing)"
 
       - name: Values for the GTAHub entry
         run: |
-          asset="Villain-Wear-$GITHUB_REF_NAME-PengVIn.tar.gz"
           cat >> "$GITHUB_STEP_SUMMARY" <<VALUES
               "version": "${GITHUB_REF_NAME#v}",
-              "source": "https://github.com/$GITHUB_REPOSITORY/tree/$(git -C src rev-parse HEAD)/mods/villain-wear",
+              "source": "https://github.com/$GITHUB_REPOSITORY/tree/$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)/mods/villain-wear",
               "prebuilt": {
                 "repo": "$GITHUB_REPOSITORY",
                 "tag": "$GITHUB_REF_NAME",
-                "asset": "$asset",
-                "sha256": "$(sha256sum "dist/$asset" | cut -d' ' -f1)",
-                "size": $(stat -c %s "dist/$asset")
+                "asset": "$ASSET",
+                "sha256": "$(sha256sum "dist/$ASSET" | cut -d' ' -f1)",
+                "size": $(stat -c %s "dist/$ASSET")
               }
           VALUES

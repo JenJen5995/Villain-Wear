@@ -21,6 +21,12 @@ Villain Wear is **self-contained** — no external files are required to use it:
 - **Windows keys:** the Windows build reads `studio_key` (default `F3`), `studio_pad` (`RB+Left`), `compare_key` (`C`, held), `section_cam_key` (`numpad*`), `focus_key` (`V`) and `save_key` (`backslash`; Shift + it wears) from `villain-wear-render.txt` beside the DLL. A key is a letter, digit, `F1`..`F24`, a name or a hex code; `off` turns `studio_key` or `studio_pad` off (not both). A bad value is logged and the default stays. The hint bar and the start line show the configured binding.
 - **Frame generation:** Supported on FSR FG, Apex NR, XeFG, and DLSS-G (SDR and HDR10). The studio plane is composited after frame interpolation on both real and generated frames.
 
+- **Animation wheel (optional):** set `anim_wheel_mode = standalone` in `villain-wear-render.txt`. Hold `LB`, then press `D-pad Up`.
+
+## Card Pictures (Optional)
+
+Without them, cards show their names. The pictures are a separate download of about 209 MB from [villain-wear-assets](https://github.com/Villain-GH/villain-wear-assets). To add them by hand, put `villain-wear-captures-cutout`, `villain-wear-meshpatch` and `villain-wear-styles.tsv` from that download into the data folder named above.
+
 ## Attribution & License
 
 Licensed under GPL-3.0-or-later. See [`NOTICE.md`](NOTICE.md) and [`NOTICE-Z-ROX.md`](NOTICE-Z-ROX.md) for third-party credits.

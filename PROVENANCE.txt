@@ -10,9 +10,10 @@ Source revision
   subject      : feat(villain-wear): the whole look comes back after a restart or a load
   this archive : git archive of that commit, paths mods/villain-wear, crates/pengvin-mod, LICENSE,
                  rust-toolchain.toml, rustfmt.toml, clippy.toml; plus the files listed under
-                 "Added for publication". The only edits to files from the commit are to two
-                 tests, in mods/villain-wear/src/hook.rs and
-                 mods/villain-wear/cac-menu/render/tests/adversarial.rs, that failed at random.
+                 "Added for publication". The only edits to files from the commit are to
+                 mods/villain-wear/README.md and to two tests that failed at random, in
+                 mods/villain-wear/src/hook.rs and
+                 mods/villain-wear/cac-menu/render/tests/adversarial.rs.
   Cargo.toml   : NOT the original root manifest. Only the members list is reduced to
                  crates/pengvin-mod, mods/villain-wear, mods/villain-wear/cac-menu/*; every other
                  line is copied verbatim from the commit's root Cargo.toml.

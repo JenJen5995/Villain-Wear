@@ -1,4 +1,4 @@
-Villain Wear 0.2.1 (Linux / PengVIn) - third-party notices
+Villain Wear (Linux / PengVIn) - third-party notices
 Villain Wear itself is GPL-3.0-or-later (see LICENSE). The binary also contains or is built from the
 parts below. For each, the license text and copyright notice it requires are reproduced in full.
 For crates offered under several licenses, the MIT option is used for this distribution.
@@ -7,7 +7,7 @@ Contents
   1. Open Sans fonts (embedded in the binary) ............ Apache-2.0
   2. Kerosene (wardrobe catalog data, methods) ........... MIT
   3. VISE (native ABI, native hashes, catalog data) ...... MIT
-  4. Rust crates linked into the binary .................. MIT (elected)
+  4. Rust crates linked into the binary .................. MIT (elected), Zlib
   5. Rust standard library (statically linked) ........... MIT OR Apache-2.0
   6. Other credited projects (GPL / CC BY) ............... see NOTICE.md and SOURCES.md
   7. Apache License 2.0, full text
@@ -231,6 +231,129 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
+--- itoa 1.0.19 (license: MIT OR Apache-2.0; MIT elected) ---
+--- serde 1.0.229 (license: MIT OR Apache-2.0; MIT elected) ---
+--- serde_core 1.0.229 (license: MIT OR Apache-2.0; MIT elected) ---
+--- serde_json 1.0.157 (license: MIT OR Apache-2.0; MIT elected) ---
+--- zmij 1.0.23 (license: MIT) ---
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--- memchr 2.8.3 (license: Unlicense OR MIT; MIT elected) ---
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--- serde_spanned 1.1.3 (license: MIT OR Apache-2.0; MIT elected) ---
+--- toml 1.2.2+spec-1.1.0 (license: MIT OR Apache-2.0; MIT elected) ---
+--- toml_datetime 1.1.3+spec-1.1.0 (license: MIT OR Apache-2.0; MIT elected) ---
+--- toml_parser 1.1.7+spec-1.1.0 (license: MIT OR Apache-2.0; MIT elected) ---
+--- toml_writer 1.2.0+spec-1.1.0 (license: MIT OR Apache-2.0; MIT elected) ---
+
+Copyright (c) Individual contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- winnow 1.0.5 (license: MIT) ---
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--- zlib-rs 0.6.8 (license: Zlib) ---
+
+(C) 2024 Trifecta Tech Foundation 
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
+
 ==============================================================================
 5. Rust standard library (rustc 1.100.1)
 ==============================================================================
@@ -244,6 +367,8 @@ toolchain's share/doc/rust/COPYRIGHT-library.html).
 ==============================================================================
 Modmee Character Editor (KLVS and Z-ROX): GPL-3.0-or-later; NOTICE-Z-ROX.md is kept unchanged.
 Protagonist Swap (Sweet-Victory), SixNG (holdmysocks): GPL-3.0; ideas, names and groups only.
+larp-extension (larp-mods, larp-formats): GPL-3.0-or-later. BLAKE3 reference implementation (blake3-reference):
+  CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception.
 Menyoo: GPL-3.0-or-later; item catalog names and category labels (catalog-menyoo.tsv).
 GTA VI Landmarks Data (gtadb.org and contributors): CC BY 4.0,
   https://creativecommons.org/licenses/by/4.0/ ; one coordinate pair (default photo spot).
