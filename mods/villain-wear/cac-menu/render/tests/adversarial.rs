@@ -316,7 +316,10 @@ fn real_random_schedules_keep_the_shadow_texture_exact() {
 
 #[test]
 fn real_threaded_stress_shadow_texture_exact() {
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
     let (mut w, mut r) = channel();
+    let taken = std::sync::Arc::new(AtomicU32::new(0));
+    let seen = std::sync::Arc::downgrade(&taken);
     let wt = std::thread::spawn(move || {
         let mut s = 77u64;
         let (mut cw, mut chh) = (64u32, 48u32);
@@ -331,6 +334,10 @@ fn real_threaded_stress_shadow_texture_exact() {
             if w.submit(cw, chh, &c).is_err() {
                 break;
             }
+            // a busy or single processor may run this thread to its end first: let the reader take a frame now and then
+            while i % 30 == 29 && seen.upgrade().is_some_and(|n| n.load(SeqCst) <= i / 30) {
+                std::thread::yield_now();
+            }
         }
         w.close();
     });
@@ -342,6 +349,7 @@ fn real_threaded_stress_shadow_texture_exact() {
             assert_eq!(sh.px, f.pixels, "stale texture at seq {}", f.seq);
             assert!(f.seq > 0 && f.skipped < f.seq);
             n += 1;
+            taken.store(n, SeqCst);
         } else if r.is_closed() {
             break;
         } else {
