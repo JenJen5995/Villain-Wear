@@ -35,6 +35,7 @@ mod parlor;
 mod gate_feed;
 mod live_world;
 mod studio_link;
+mod wear_signal;
 mod wears;
 mod pswap;
 mod wears_logic;

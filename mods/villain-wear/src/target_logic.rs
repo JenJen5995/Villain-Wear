@@ -519,6 +519,34 @@ pub fn delete_gate(since: u64, ready_at: &mut u64, ready: bool, now: u64) -> boo
     *ready_at != 0 && now.saturating_sub(*ready_at) >= DELETE_GRACE_MS
 }
 
+/// A preview copy the game kept after DELETE_PED (2026-12-25: one stayed in the world and held the player in place).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Leftover {
+    Wait,
+    Gone,
+    Retry,
+    /// Asked `LEFTOVER_TRIES` times: it stays, unseen and out of the way.
+    GiveUp,
+}
+pub const LEFTOVER_TRIES: u32 = 12;
+
+/// The next retry: 100 ms after the first delete, then twice as long each time, 2 s at most.
+pub fn leftover_wait_ms(tries: u32) -> u64 {
+    (100u64 << tries.saturating_sub(1).min(5)).min(2_000)
+}
+
+pub fn leftover_step(exists: bool, tries: u32, last: u64, now: u64) -> Leftover {
+    if !exists {
+        Leftover::Gone
+    } else if now.saturating_sub(last) < leftover_wait_ms(tries) {
+        Leftover::Wait
+    } else if tries >= LEFTOVER_TRIES {
+        Leftover::GiveUp
+    } else {
+        Leftover::Retry
+    }
+}
+
 /// Control may move to a ped once `ready_at` (the end of the 300 ms settle) has passed and the game says it is ready
 /// for a switch, or 2 s more have passed (Kerosene then switches anyway, as VISE does).
 pub fn switch_gate(ready_at: u64, now: u64, ready: bool) -> bool {
@@ -534,6 +562,20 @@ pub fn hide_again(player_changed: bool, visible: Option<bool>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leftover_copy_is_asked_for_again_until_it_is_gone() {
+        assert_eq!(leftover_step(false, 1, 1_000, 1_000), Leftover::Gone);
+        assert_eq!(leftover_step(true, 1, 1_000, 1_099), Leftover::Wait);
+        assert_eq!(leftover_step(true, 1, 1_000, 1_100), Leftover::Retry);
+        assert_eq!(leftover_step(true, 3, 1_000, 1_399), Leftover::Wait);
+        assert_eq!(leftover_step(true, 3, 1_000, 1_400), Leftover::Retry);
+        assert_eq!(leftover_step(true, LEFTOVER_TRIES, 1_000, 2_999), Leftover::Wait);
+        assert_eq!(leftover_step(true, LEFTOVER_TRIES, 1_000, 3_000), Leftover::GiveUp);
+        assert_eq!(leftover_step(false, LEFTOVER_TRIES, 1_000, 9_000), Leftover::Gone);
+        assert_eq!(leftover_step(true, 1, 5_000, 1_000), Leftover::Wait); // a clock that went back
+        assert_eq!((leftover_wait_ms(0), leftover_wait_ms(u32::MAX)), (100, 2_000));
+    }
 
     #[test]
     fn setup_stale_rejects_closed_or_changed_target() {

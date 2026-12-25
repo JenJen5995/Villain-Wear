@@ -81,6 +81,8 @@ mod outfits;
 mod outfits_logic;
 #[path = "../../src/player_wear.rs"]
 mod player_wear;
+#[path = "../../src/wear_signal.rs"]
+mod wear_signal;
 #[path = "../../src/player_wear_logic.rs"]
 mod player_wear_logic;
 #[path = "../../src/model_swap.rs"]

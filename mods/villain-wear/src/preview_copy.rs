@@ -796,6 +796,10 @@ pub(crate) fn on_save_load_done() {
     PARKED_COPY_PED.store(0, Release);
     PARKED_PARLOR_PED.store(0, Release);
     clear_target();
+    if let Ok(mut l) = LEFT.lock() {
+        l.clear(); // the load took every ped of the old world with it
+        LEFT_N.store(0, Release);
+    }
     if let Ok(mut c) = STATE.try_lock() {
         if c.st != St::Off || c.owner != 0 {
             *c = NO_COPY;
@@ -1138,6 +1142,76 @@ fn delete_ped(h: H) {
     }
 }
 
+/// Preview copies still in the world after DELETE_PED: asked for again from the script that made them.
+struct Left {
+    h: H,
+    owner: usize,
+    tries: u32,
+    last: u64,
+}
+static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
+/// How many there are (the every-tick look costs one load while there are none).
+static LEFT_N: AtomicUsize = AtomicUsize::new(0);
+
+/// Deletes a preview copy from its own script. One the game keeps goes out of sight and off the player at once (it
+/// stood on the player and held them in place) and is asked for again by `left_tick`.
+fn delete_copy(h: H, owner: usize, now: u64) {
+    if !exists(h) {
+        return;
+    }
+    #[repr(align(16))]
+    struct A([u64; 2]);
+    let mut a = A([h.0, h.1]);
+    let _ = gcall(nat::DELETE_PED, &[std::ptr::addr_of_mut!(a.0) as u64]);
+    if !exists(h) {
+        return;
+    }
+    ent_bool(nat::SET_ENTITY_VISIBLE, h, false);
+    let _ = gcall(nat::SET_ENTITY_COMPLETELY_DISABLE_COLLISION, &[h.0, h.1, 0, 1]);
+    // 200 m down, as a parked copy: an unseen ped beside the player is still a melee target
+    if let Some(p) = gcall(nat::GET_ENTITY_COORDS, &[h.0, h.1, 1]) {
+        let z = f32::from_bits(p[1] as u32) - 200.0;
+        let _ = gcall(nat::SET_ENTITY_COORDS, &[h.0, h.1, p[0], u64::from(z.to_bits()), 0, 0, 0, 0, u64::from((-1.0f32).to_bits())]);
+    }
+    note_with("delete_refused", || format!("handle={:#x}:{:#x}: still there, asked again", h.0, h.1));
+    if let Ok(mut l) = LEFT.lock() {
+        l.push(Left { h, owner, tries: 1, last: now });
+        LEFT_N.store(l.len(), Release);
+    }
+}
+
+/// Every tick: a kept copy is deleted again (with DELETE_ENTITY too) by its own script, until it is gone.
+fn left_tick(cur: Option<usize>, now: u64) {
+    if LEFT_N.load(Acquire) == 0 {
+        return;
+    }
+    let Ok(mut l) = LEFT.try_lock() else { return };
+    l.retain_mut(|c| {
+        if c.owner != 0 && cur != Some(c.owner) {
+            return true;
+        }
+        use crate::target_logic::Leftover as L;
+        match crate::target_logic::leftover_step(exists(c.h), c.tries, c.last, now) {
+            L::Wait => true,
+            L::Gone => {
+                note_with("leftover_gone", || format!("handle={:#x}:{:#x} after {} asks", c.h.0, c.h.1, c.tries));
+                false
+            }
+            L::Retry => {
+                delete_ped(c.h);
+                c.tries += 1;
+                c.last = now;
+                true
+            }
+            L::GiveUp => {
+                note_with("leftover_stays", || format!("handle={:#x}:{:#x} after {} asks: unseen, under the ground", c.h.0, c.h.1, c.tries));
+                false
+            }
+        }
+    });
+    LEFT_N.store(l.len(), Release);
+}
+
 /// The partner's ped as `target::resolve_partner` gave it, for the exclusion list (no logging).
 pub(crate) fn partner_handle() -> Option<H> {
     gcall(crate::target::nat::GET_PARTNER_PED, &[]).map(|r| (r[0], r[1])).filter(|h| (h.0 | h.1) != 0)
@@ -1225,6 +1299,7 @@ fn clean_ped(h: H, ptr: usize) {
 
 /// On the game's script thread, through VISE, every script tick.
 pub fn tick() {
+    crate::wear_signal::publish();
     let b = base();
     if crate::vise_link::save_loading(b) {
         return;
@@ -1276,6 +1351,7 @@ pub fn tick() {
         c.owner_seen = now;
         OWNER_SEEN_MS.store(now, Relaxed);
     }
+    left_tick(cur.map(|(p, _)| p), now);
     publish_status(&mut c, now);
     match c.st {
         St::Off => {
@@ -1553,10 +1629,7 @@ pub fn tick() {
                         npc_done(&mut c);
                     }
                     Kind::Me | Kind::Partner => {
-                        #[repr(align(16))]
-                        struct A([u64; 2]);
-                        let mut a = A([c.h.0, c.h.1]);
-                        let _ = invoke(nat::DELETE_PED, &[std::ptr::addr_of_mut!(a.0) as u64]);
+                        delete_copy(c.h, c.owner, now);
                         if c.kind == Kind::Partner && c.model != 0 {
                             let _ = gcall(crate::target::nat::SET_MODEL_AS_NO_LONGER_NEEDED, &[c.model]);
                         }
@@ -1870,13 +1943,8 @@ pub fn tick() {
                 }
                 R::DeleteCopy => {
                     parlor_delete(&mut c);
-                    if exists(c.h) {
-                        #[repr(align(16))]
-                        struct A([u64; 2]);
-                        let mut a = A([c.h.0, c.h.1]);
-                        let _ = invoke(nat::DELETE_PED, &[std::ptr::addr_of_mut!(a.0) as u64]);
-                    }
-                    note("deleted", "");
+                    delete_copy(c.h, c.owner, now);
+                    note("deleted", if exists(c.h) { "refused" } else { "" });
                     crate::size_guard::forget(c.ptr);
                     c.h = (0, 0);
                     c.ptr = 0;

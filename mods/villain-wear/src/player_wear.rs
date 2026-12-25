@@ -218,6 +218,7 @@ fn tell(s: &str, good: bool) {
 /// UI thread: the confirmed Wear press. A second press while a job runs is dropped (logged by the job).
 /// UI thread: Reset after a Wear this session: the player goes back to the outfit they had when the menu opened.
 pub fn request_restore() {
+    crate::wear_signal::pressed();
     RESTORE.store(true, Release);
     STRICT.store(false, Release);
     raise_request();
@@ -294,6 +295,7 @@ fn request_as(strict: bool) {
     crate::fitness::wear_save();
     crate::eye_colour::wear_save();
     crate::addon_host::panels_wear_save();
+    crate::wear_signal::pressed();
     raise_request();
     emit("player_wear_requested", &[]);
 }
