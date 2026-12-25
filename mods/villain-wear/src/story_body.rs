@@ -22,6 +22,16 @@ const FORCE_APPLY_OUTFIT_FROM_COLL: u64 = 0x445E_49C5_5E96_BD9E;
 /// A look at each actor this often.
 const EVERY_MS: u64 = 1_500;
 
+/// The body the game is about to put a look together over (the swap's hook): what it should hold instead, when it is
+/// Lucia's own and holds another person's pieces while she plays as herself. The body itself is mended, not the look
+/// worn: a look applied over it was taken and dropped by the title (2026-12-25), and it is used for every dressing.
+pub fn mended_base(base: &[(u32, u32)]) -> Option<Vec<(u32, u32)>> {
+    if !ON.load(Acquire) || !crate::pswap::plays_as_herself() {
+        return None;
+    }
+    sl::give_back(base, base)
+}
+
 static ON: AtomicBool = AtomicBool::new(true);
 struct St {
     next: u64,

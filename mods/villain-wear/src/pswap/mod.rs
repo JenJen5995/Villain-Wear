@@ -52,6 +52,11 @@ fn sleep_or_stop(dur: Duration) -> bool {
     STOP.load(Acquire) || crate::stopping()
 }
 
+/// Lucia is played as herself, not as another character or person.
+pub(crate) fn plays_as_herself() -> bool {
+    settings::character(0).id == "lucia"
+}
+
 /// Goes to the crate's own log (`villain-wear.log`), prefixed.
 pub(crate) fn log(line: &str) {
     crate::log(&format!("pswap: {line}"));

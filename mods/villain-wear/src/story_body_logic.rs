@@ -254,6 +254,49 @@ pub fn missing_anatomy(who: u32, items: &[(u32, u32)]) -> Vec<(u32, u32)> {
     out
 }
 
+/// Lucia's own body in the save can hold another person's: after playing as other characters the game kept their torso,
+/// legs and skin there, with no head, and dresses her on it at every load (seen 2026-12-25; `hollow` refuses it, as a
+/// torso and legs are on). `base`: that body as the game last used it. Whether it is such a body.
+pub fn borrowed_base(base: &[(u32, u32)]) -> bool {
+    let s = inspect(base);
+    let foreign = |i: u32| baked_body(i) && !LUCIA.iter().any(|p| p.item == i);
+    (8..=64).contains(&base.len())
+        && base.iter().any(|p| foreign(p.0))
+        && !s.has_jason
+        && !LUCIA.iter().any(|p| matches!(p.place, Place::Head | Place::Upper | Place::Lower) && base.iter().any(|b| b.0 == p.item))
+        && own_marks(&LUCIA, base) >= 2
+}
+
+/// `row` (what Lucia wears) with the borrowed body taken off and her own put on; every other piece is kept. None when
+/// it is not that body: her head, torso or legs are on, or a body piece that is not from `base` (picked on purpose).
+pub fn give_back(row: &[(u32, u32)], base: &[(u32, u32)]) -> Option<Vec<(u32, u32)>> {
+    if !borrowed_base(base) || row.len() > 200 || row.iter().any(|&(i, _)| i == 0) {
+        return None;
+    }
+    let from_base = |i: u32| base.iter().any(|b| b.0 == i);
+    let hers = |i: u32| identity_piece(&LUCIA, i);
+    let s = inspect(row);
+    if s.has_jason || !row.iter().any(|&(i, _)| baked_body(i) && !hers(i)) {
+        return None;
+    }
+    let own_body = |i: u32| LUCIA.iter().any(|p| p.item == i && matches!(p.place, Place::Head | Place::Upper | Place::Lower));
+    if row.iter().any(|&(i, _)| own_body(i) || (baked_body(i) && !from_base(i))) {
+        return None;
+    }
+    // the game puts the base on whole: a row with only a few of its pieces is another look
+    if base.iter().filter(|b| row.iter().any(|r| r.0 == b.0)).count() * 3 < base.len() * 2 {
+        return None;
+    }
+    let mut out: Vec<(u32, u32)> = row.iter().copied().filter(|&(i, _)| hers(i) || !from_base(i)).collect();
+    for p in LUCIA.iter().filter(|p| !matches!(p.place, Place::Hair | Place::Colour)) {
+        let have = out.iter().any(|o| o.0 == p.item) || (p.place == Place::Face && s.f.is_some_and(|f| out.contains(&f)));
+        if !have {
+            out.push((p.item, p.variant));
+        }
+    }
+    Some(out)
+}
+
 /// Which story character a hollow row is: the one whose own pieces it holds (`hollow` needs two of them and nothing of
 /// the other lead), so a row never reads as both.
 pub fn who_of(items: &[(u32, u32)]) -> Option<u32> {
@@ -476,6 +519,61 @@ mod tests {
         e.read_back(Some(&part));
         assert!(!e.should_repair(Some(&part), 1), "counted, backing off");
         assert!(e.should_repair(Some(&part), backoff_ms(1)));
+    }
+
+    /// Her saved body on 2026-12-25 (state 0x10025, 19 pieces) and the clothes over it.
+    fn borrowed() -> (Vec<(u32, u32)>, Vec<(u32, u32)>) {
+        let base = [
+            0xadb206b7u32, 0x9a20772d, 0x6675a3a8, 0x06bed6f8, 0xed030e9a, 0x55bc168d, 0x3845e72b, 0x0246007a, 0xc16b785b, 0x9187134f,
+            0x01f83d44, 0x535c3858, 0x4a8df156, 0x1045854b, 0x6e32d0ba, 0x7b8d470f, 0x7a9cf563, 0x72c83830, 0x776b20b8,
+        ];
+        let clothes = [0x6539db49u32, 0x4f4a1246, 0xc3a087dc, 0x4a5c93b6, 0xf3d6736b, 0xed458aea, 0xc85f8189];
+        (base.map(|i| (i, BASE)).to_vec(), clothes.map(|i| (i, 0x1234)).to_vec())
+    }
+
+    #[test]
+    fn a_borrowed_body_is_swapped_for_her_own_and_the_clothes_stay() {
+        let (base, clothes) = borrowed();
+        let mut row = base.clone();
+        row.extend_from_slice(&clothes);
+        assert!(missing_anatomy(CHAR_LUCIA, &row).is_empty(), "the old repair leaves her faceless");
+        let out = give_back(&row, &base).expect("repaired");
+        for p in LUCIA.iter().filter(|p| !matches!(p.place, Place::Hair | Place::Colour)) {
+            assert_eq!(out.iter().filter(|o| o.0 == p.item).count(), 1, "{:08x}", p.item);
+        }
+        assert!(clothes.iter().all(|c| out.contains(c)));
+        assert!(!out.iter().any(|o| base.contains(o) && !identity_piece(&LUCIA, o.0)), "none of the other body is left");
+        assert_eq!(out.len(), 23 + clothes.len());
+        assert!(give_back(&out, &base).is_none(), "done once");
+        // the saved body by itself, as the swap's hook mends it: her 23 pieces, and then never again
+        let own = give_back(&base, &base).unwrap();
+        assert_eq!(own.len(), 23);
+        assert!(own.iter().all(|o| identity_piece(&LUCIA, o.0)));
+        assert!(give_back(&own, &own).is_none());
+        // with hair and an eye put on by the wardrobe meanwhile
+        row.extend_from_slice(&[(0x9b09_8d4e, BASE), (0xafbc_682d, BASE)]);
+        let out = give_back(&row, &base).unwrap();
+        assert!(out.contains(&(0xafbc_682d, BASE)));
+        assert_eq!(out.iter().filter(|o| o.0 == 0x9b09_8d4e).count(), 1);
+    }
+
+    #[test]
+    fn a_body_that_is_hers_or_picked_is_left_alone() {
+        let (base, _) = borrowed();
+        let full = stock(CHAR_LUCIA, &[]);
+        assert!(!borrowed_base(&full) && give_back(&full, &base).is_none() && give_back(&base, &full).is_none());
+        let mut head = base.clone();
+        head.push((0x144e_6ee3, BASE));
+        assert!(give_back(&head, &base).is_none(), "her head is on");
+        let mut other = base.clone();
+        other.push((*BODY_UPPER.iter().find(|i| !base.iter().any(|b| b.0 == **i)).unwrap(), BASE));
+        assert!(give_back(&other, &base).is_none(), "a torso the save does not hold was picked");
+        assert!(give_back(&base[..5], &base).is_none(), "another look");
+        let mut jason = base.clone();
+        jason.push((0x1ffa_54dc, BASE));
+        assert!(give_back(&jason, &base).is_none() && !borrowed_base(&jason));
+        assert!(give_back(&[], &base).is_none() && give_back(&base, &[]).is_none() && !borrowed_base(&[]));
+        assert!(!borrowed_base(&stock(CHAR_JASON, &[])));
     }
 
     #[test]

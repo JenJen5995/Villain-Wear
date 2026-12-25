@@ -2479,7 +2479,34 @@ fn fit_states(new: u32, ret: u64, ids: &[u32], what: &str) {
         drop(_lock);
         if entry < 0x1_0000 { Vec::new() } else { state_items(entry) }
     };
-    let base = items_of(ids[0]);
+    let mut base = items_of(ids[0]);
+    if let Some(own) = crate::story_body::mended_base(&base) {
+        // SAFETY: the title's own routines to empty a state and to add to it, as below (each takes the composer's lock).
+        let fill = |pieces: &Pieces| {
+            crate::guard::guarded(|| unsafe {
+                (c.clear)(ids[0]);
+                for piece in pieces {
+                    let pair = [piece.0, piece.1];
+                    (c.add)(pair.as_ptr(), ids[0], 0, 0);
+                }
+            })
+            .is_ok()
+        };
+        let filled = fill(&own);
+        let now = items_of(ids[0]);
+        let ok = filled && own.iter().all(|p| now.contains(p));
+        if !ok {
+            fill(&base);
+        }
+        say(format_args!(
+            "Lucia's saved body {:#x} held another person's: {} of {} pieces of her own put in, {}",
+            ids[0],
+            own.iter().filter(|p| now.contains(p)).count(),
+            own.len(),
+            if ok { "mended" } else { "not taken: as it was" }
+        ));
+        base = items_of(ids[0]);
+    }
     let said = MERGES_SAID.fetch_add(1, Relaxed) < 300;
     if said {
         let others: Vec<String> = ids[1..].iter().map(|id| format!("{id:#x} [{}]", shown(&items_of(*id)))).collect();
